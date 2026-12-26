@@ -19,7 +19,14 @@ use uuid::Uuid;
 
 use crate::logger::Logger;
 
-use super::{Image, context::PlatformContext, docker};
+use super::{Image, cd_command, context::PlatformContext, docker};
+
+fn command_in_dir(working_dir: &Option<String>, input: &str) -> String {
+    match working_dir {
+        Some(wd) => format!("{}{input}", cd_command(wd)),
+        None => input.to_string(),
+    }
+}
 
 pub struct ContainerOptions<'a> {
     pub config: Arc<BldConfig>,
@@ -244,11 +251,7 @@ impl Container {
 
         // self.run_internal_cmd(vec!["touch", &outputs_path]).await?;
 
-        let input = working_dir
-            .as_ref()
-            .map(|wd| format!("cd {wd} && {input}"))
-            .or_else(|| Some(input.to_string()))
-            .unwrap();
+        let input = command_in_dir(working_dir, input);
 
         let extra_env: Vec<String> = env
             .into_iter()
@@ -343,5 +346,28 @@ impl Container {
             .map_err(|e| error!("could not set container as faulted, {e}"));
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::command_in_dir;
+
+    #[test]
+    fn command_in_dir_returns_the_input_without_a_working_dir() {
+        assert_eq!(command_in_dir(&None, "make"), "make");
+    }
+
+    #[test]
+    fn command_in_dir_quotes_the_working_dir_and_exits_on_failure() {
+        let command = command_in_dir(
+            &Some("/opt/my dir; echo it's".to_string()),
+            "make\nmake test",
+        );
+
+        assert_eq!(
+            command,
+            "cd '/opt/my dir; echo it'\\''s' || exit\nmake\nmake test"
+        );
     }
 }
