@@ -115,7 +115,8 @@ impl ConsumeValidator for RunnerFileValidator<'_> {
                     HashSet::new(),
                     String::new(),
                     String::new(),
-                );
+                )
+                .with_any_env();
                 let expr_wctx = vec![ValidatorWritableRuntimeExprContext::new("action")];
                 CommonValidator::new(
                     action.as_ref(),
@@ -129,5 +130,69 @@ impl ConsumeValidator for RunnerFileValidator<'_> {
                 .await
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bld_config::BldConfig;
+    use bld_core::fs::FileSystem;
+    use bld_pkg::PackageManager;
+    use bld_utils::sync::IntoArc;
+
+    use crate::{
+        action::v3::Action,
+        files::v3::RunnerFile,
+        job::v3::Job,
+        pipeline::v3::Pipeline,
+        step::v3::{ShellCommand, Step},
+        validator::v3::ConsumeValidator,
+    };
+
+    use super::RunnerFileValidator;
+
+    fn echo_env_step() -> Step {
+        Step::ComplexSh(Box::new(ShellCommand {
+            id: "print".to_string(),
+            run: "echo ${{ env.X }}".to_string(),
+            ..Default::default()
+        }))
+    }
+
+    async fn validate(file: RunnerFile) -> anyhow::Result<()> {
+        let config = BldConfig::default().into_arc();
+        let fs = FileSystem::local(config.clone()).into_arc();
+        let package_manager = PackageManager::new(config.clone()).into_arc();
+        RunnerFileValidator::new(&file, config, fs, package_manager)
+            .validate()
+            .await
+    }
+
+    #[tokio::test]
+    async fn action_reading_env_supplied_by_its_caller_passes_validation() {
+        let action = Action {
+            steps: vec![echo_env_step()],
+            ..Default::default()
+        };
+
+        let result = validate(RunnerFile::ActionFileType(Box::new(action))).await;
+
+        assert!(result.is_ok(), "unexpected error: {:?}", result.err());
+    }
+
+    #[tokio::test]
+    async fn pipeline_reading_undeclared_env_fails_validation() {
+        let mut pipeline = Pipeline::default();
+        pipeline.jobs.insert(
+            "job".to_string(),
+            Job {
+                steps: vec![echo_env_step()],
+                ..Default::default()
+            },
+        );
+
+        let result = validate(RunnerFile::PipelineFileType(Box::new(pipeline))).await;
+
+        assert!(result.is_err());
     }
 }

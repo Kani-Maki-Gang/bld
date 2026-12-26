@@ -146,6 +146,14 @@ impl<'a> EvalObject<'a> for Action {
                 rctx.get_input(name)
             }
 
+            "env" => {
+                let Some(part) = object_parts.next() else {
+                    bail!("expected name of env variable in object path");
+                };
+                let name = part.as_span().as_str();
+                rctx.get_env(name)
+            }
+
             "matrix" => {
                 let Some(part) = object_parts.next() else {
                     bail!("expected name of matrix variable in object path");

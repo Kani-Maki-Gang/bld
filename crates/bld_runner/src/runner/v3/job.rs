@@ -517,7 +517,7 @@ impl<S: RootState> JobRunner<S> {
         debug!("sending command to platform");
         let outputs = self
             .platform()?
-            .shell(self.options.logger.clone(), &working_dir, &command)
+            .shell(self.options.logger.clone(), &working_dir, None, &command)
             .await?;
 
         self.options.state.set_outputs(step_id, outputs)?;

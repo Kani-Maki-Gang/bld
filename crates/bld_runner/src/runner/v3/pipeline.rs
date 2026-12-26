@@ -675,6 +675,47 @@ steps:
     }
 
     #[actix_web::test]
+    async fn action_steps_receive_the_env_of_the_calling_step() {
+        let dir = TempDir::new("action_steps_receive_step_env");
+        dir.write(
+            "print.yaml",
+            r#"
+version: 3
+type: action
+name: Print
+
+steps:
+  - id: print
+    run: echo "shell=$X expr=${{ env.X }} job=$JOB_VAR"
+"#,
+        );
+
+        let logger = Logger::in_memory().into_arc();
+        let job = Job {
+            env: HashMap::from([("JOB_VAR".to_string(), "from-job".to_string())]),
+            steps: vec![Step::ExternalFile(Box::new(External {
+                id: "print".to_string(),
+                uses: "print.yaml".to_string(),
+                env: HashMap::from([("X".to_string(), "from-step".to_string())]),
+                ..Default::default()
+            }))],
+            ..Default::default()
+        };
+        let mut runner = with_root_dir(create_runner(vec![("job", job)], logger.clone()), &dir);
+        runner.fs = FileSystem::local(runner.config.clone()).into_arc();
+        runner.package_manager = PackageManager::new(runner.config.clone()).into_arc();
+
+        let result = runner.run_all_jobs().await;
+
+        let output = logger.try_retrieve_output().await.unwrap();
+        assert!(result.is_ok(), "error: {result:?}, output: {output}");
+        assert!(
+            output.contains("shell=from-step expr=from-step job=from-job"),
+            "{output}"
+        );
+    }
+
+    #[actix_web::test]
     async fn cancelling_the_run_stops_the_running_jobs() {
         let dir = TempDir::new("cancel_running_jobs");
         let logger = Logger::in_memory().into_arc();
