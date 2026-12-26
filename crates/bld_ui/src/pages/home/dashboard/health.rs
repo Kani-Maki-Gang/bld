@@ -20,19 +20,19 @@ fn Legend() -> impl IntoView {
     view! {
         <div class="flex items-center gap-3.5 text-[11.5px] text-ink-muted">
             <span class="flex items-center gap-1.5">
-                <span class="size-2 rounded-sm bg-ok"></span>
+                <span class="size-2 rounded-xs bg-ok"></span>
                 "success"
             </span>
             <span class="flex items-center gap-1.5">
-                <span class="size-2 rounded-sm bg-bad"></span>
+                <span class="size-2 rounded-xs bg-bad"></span>
                 "faulted"
             </span>
             <span class="flex items-center gap-1.5">
-                <span class="size-2 rounded-sm bg-run"></span>
+                <span class="size-2 rounded-xs bg-run"></span>
                 "running"
             </span>
             <span class="flex items-center gap-1.5">
-                <span class="size-2 rounded-sm bg-line"></span>
+                <span class="size-2 rounded-xs bg-line"></span>
                 "no run"
             </span>
         </div>
@@ -101,7 +101,7 @@ pub fn DashboardHealth(#[prop()] health: HealthResource) -> impl IntoView {
                             <TickStrip
                                 states=no_runs.clone()
                                 class="opacity-55 w-[270px]"
-                                tick_class="h-[18px] !bg-line-faint"
+                                tick_class="h-[18px] bg-line-faint!"
                             />
                             <div class="text-sm font-medium mt-1.5">"No runs to chart yet"</div>
                             <div class="text-[12.5px] text-ink-muted max-w-[340px] leading-[1.55]">

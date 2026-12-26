@@ -1,26 +1,123 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss" source(none);
 
-html,
-body {
-  @apply bg-canvas;
+@source "./index.html";
+@source "./src/**/*.rs";
+
+/* Apply hover styles on every device, not only on those that report hover support. */
+@custom-variant hover (&:hover);
+
+@theme {
+  --color-canvas: #0d0e12;
+  --color-well: #0f1116;
+  --color-surface: #14161c;
+  --color-hover: #171a21;
+  --color-raised: #1a1d25;
+  --color-chip: #1c1f28;
+
+  --color-line: #232733;
+  --color-line-faint: #1a1d24;
+  --color-line-soft: #1d2129;
+  --color-line-strong: #262a35;
+  --color-line-edge: #2b3040;
+  --color-line-bright: #3a4152;
+  --color-line-brighter: #4a536a;
+
+  --color-ink: #e8e9ee;
+  --color-ink-soft: #b9bdc9;
+  --color-ink-muted: #8b90a0;
+  --color-ink-faint: #5d6272;
+  --color-ink-ghost: #3d4250;
+
+  --color-accent: #6c5cf5;
+  --color-accent-hover: #7b6cf7;
+  --color-accent-link: #8f83f7;
+  --color-accent-ink: #a89ef9;
+  --color-accent-line: #3d3480;
+
+  --color-ok: #35c98a;
+
+  --color-bad: #f0604f;
+  --color-bad-soft: #f3a399;
+  --color-bad-line: #4a2f30;
+  --color-bad-strong: #7a3a35;
+
+  --color-run: #4aa8f0;
+
+  --color-warn: #f2b544;
+  --color-warn-soft: #c9a055;
+  --color-warn-line: #4a3d22;
+
+  --font-sans: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* Fixed line heights: the default ratios shrink smaller text nested inside these sizes. */
+  --text-xs--line-height: 1rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl--line-height: 1.75rem;
+
+  --animate-bld-pulse: bld-pulse 1.6s ease-in-out infinite;
+  --animate-bld-sweep: bld-sweep 2.4s linear infinite;
+  --animate-bld-caret: bld-caret 1s step-end infinite;
+
+  @keyframes bld-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+
+  @keyframes bld-sweep {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(320%);
+    }
+  }
+
+  @keyframes bld-caret {
+    0%,
+    49% {
+      opacity: 1;
+    }
+    50%,
+    100% {
+      opacity: 0;
+    }
+  }
 }
 
-body {
-  @apply font-sans text-sm text-ink antialiased;
-  line-height: 1.45;
-}
+@layer base {
+  html,
+  body {
+    @apply bg-canvas;
+  }
 
-dialog {
-  @apply font-sans text-sm text-ink;
-}
+  body {
+    @apply font-sans text-sm text-ink antialiased;
+    line-height: 1.45;
+  }
 
-dialog::backdrop {
-  background: rgba(6, 7, 10, 0.72);
-  backdrop-filter: blur(3px);
-}
+  dialog {
+    @apply font-sans text-sm text-ink;
+  }
 
-::selection {
-  background: rgba(108, 92, 245, 0.35);
+  dialog::backdrop {
+    background: rgba(6, 7, 10, 0.72);
+    backdrop-filter: blur(3px);
+  }
+
+  ::selection {
+    background: rgba(108, 92, 245, 0.35);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
 }

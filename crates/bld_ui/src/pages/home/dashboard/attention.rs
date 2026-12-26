@@ -170,7 +170,7 @@ pub fn DashboardAttention(#[prop()] health: HealthResource) -> impl IntoView {
             };
 
             view! {
-                <div class="mt-5 border border-[#3a2a30] bg-gradient-to-b from-bad/[.07] to-bad/[.02] rounded-[14px] px-[22px] py-5">
+                <div class="mt-5 border border-[#3a2a30] bg-linear-to-b/srgb from-bad/[.07] to-bad/[.02] rounded-[14px] px-[22px] py-5">
                     <div class="flex items-center gap-2.5">
                         <span class="size-[7px] rounded-full bg-bad"></span>
                         <span class="font-mono text-[11px] font-semibold tracking-[.09em] text-bad uppercase">

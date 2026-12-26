@@ -137,7 +137,7 @@ fn FieldRow(#[prop()] field: InputField, #[prop(into)] attempted: Signal<bool>) 
                 "border-line-strong bg-raised text-ink"
             };
             format!(
-                "w-full h-[34px] rounded-[9px] border px-[11px] font-mono text-[12.5px] outline-none placeholder:text-ink-faint focus:border-accent focus:shadow-[0_0_0_3px_rgba(108,92,245,.14)] {state}"
+                "w-full h-[34px] rounded-[9px] border px-[11px] font-mono text-[12.5px] outline-hidden placeholder:text-ink-faint focus:border-accent focus:shadow-[0_0_0_3px_rgba(108,92,245,.14)] {state}"
             )
         }
     };

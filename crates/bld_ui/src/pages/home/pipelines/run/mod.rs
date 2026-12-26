@@ -161,7 +161,7 @@ fn RunForm(
                     if ready.get() {
                         base
                     } else {
-                        format!("{base} !bg-line-strong !text-ink-muted")
+                        format!("{base} bg-line-strong! text-ink-muted!")
                     }
                 }
                 title=move || {
