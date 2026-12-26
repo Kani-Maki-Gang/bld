@@ -169,7 +169,7 @@ impl Platform {
     }
 
     pub fn ssh(ssh: Box<Ssh>) -> Self {
-        let id = Uuid::new_v4().to_string();
+        let id = ssh.id().to_string();
         let (tx, rx) = channel(4096);
 
         spawn(async move {

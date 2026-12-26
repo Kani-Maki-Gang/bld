@@ -25,6 +25,10 @@ fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+fn outputs_dir(id: &str) -> PathBuf {
+    path!["/tmp", format!("bld_outputs_{id}")]
+}
+
 fn command_with_env(
     env: &HashMap<String, String>,
     outputs_file: &str,
@@ -102,6 +106,7 @@ impl<'a> SshExecutionOptions<'a> {
 }
 
 pub struct Ssh {
+    id: String,
     session: AsyncSession<TokioTcpStream>,
     env: HashMap<String, String>,
     outputs_dir: PathBuf,
@@ -116,10 +121,12 @@ impl Ssh {
         let mut session = AsyncSession::<TokioTcpStream>::connect(addr, None).await?;
         session.handshake().await?;
 
+        let id = Uuid::new_v4().to_string();
         let mut instance = Self {
+            outputs_dir: outputs_dir(&id),
+            id,
             session,
             env: HashMap::new(),
-            outputs_dir: path!["/tmp", format!("bld_outputs_{}", Uuid::new_v4())],
         };
         instance.set_auth(connect.user, &connect.auth).await?;
         instance.set_env(execution.pipeline_env, execution.env);
@@ -133,6 +140,10 @@ impl Ssh {
             .await?;
 
         Ok(instance)
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     async fn set_auth<'a>(&mut self, user: &'a str, auth: &SshAuthOptions<'a>) -> Result<()> {
@@ -422,8 +433,17 @@ impl Ssh {
 
 #[cfg(test)]
 mod tests {
-    use super::command_with_env;
-    use std::collections::HashMap;
+    use super::{command_with_env, outputs_dir};
+    use std::{collections::HashMap, path::PathBuf};
+
+    #[test]
+    fn outputs_dir_is_suffixed_with_the_platform_id() {
+        assert_eq!(
+            outputs_dir("abc"),
+            PathBuf::from("/tmp").join("bld_outputs_abc")
+        );
+        assert_ne!(outputs_dir("abc"), outputs_dir("def"));
+    }
 
     #[test]
     fn command_with_env_exports_variables_before_the_command() {
