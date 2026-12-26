@@ -271,6 +271,7 @@ mod tests {
     use bld_utils::sync::IntoArc;
 
     use crate::{
+        artifacts::v3::UploadArtifact,
         pipeline::v3::Pipeline,
         scalar::ScalarValue,
         step::v3::{ShellCommand, Step},
@@ -369,6 +370,42 @@ mod tests {
 
         let result = validate_job(job).await;
         assert!(result.is_ok(), "unexpected error: {:?}", result.err());
+    }
+
+    #[tokio::test]
+    pub async fn upload_artifact_name_with_matrix_ref_success() {
+        let job = Job {
+            strategy: Some(Strategy {
+                matrix: matrix_of(vec![("os", vec!["linux", "windows"])]),
+                fail_fast: None,
+            }),
+            steps: vec![Step::UploadArtifact(Box::new(UploadArtifact {
+                id: "upload".to_string(),
+                upload: "dist".to_string(),
+                name: "dist-${{ matrix.os }}".to_string(),
+                condition: None,
+            }))],
+            ..Default::default()
+        };
+
+        let result = validate_job(job).await;
+        assert!(result.is_ok(), "unexpected error: {:?}", result.err());
+    }
+
+    #[tokio::test]
+    pub async fn upload_artifact_name_with_undefined_matrix_ref_failure() {
+        let job = Job {
+            steps: vec![Step::UploadArtifact(Box::new(UploadArtifact {
+                id: "upload".to_string(),
+                upload: "dist".to_string(),
+                name: "dist-${{ matrix.os }}".to_string(),
+                condition: None,
+            }))],
+            ..Default::default()
+        };
+
+        let result = validate_job(job).await;
+        assert!(result.is_err());
     }
 
     #[tokio::test]

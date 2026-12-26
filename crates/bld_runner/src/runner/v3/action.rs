@@ -316,8 +316,9 @@ impl<S: RootState> ActionRunner<S> {
 
     async fn upload_artifact(&mut self, upload: &UploadArtifact) -> Result<()> {
         let local_path = self.resolve_artifact_path(&upload.upload)?;
+        let name = self.eval_all_expr(&upload.name)?;
         self.artifacts
-            .upload(self.platform.clone(), &upload.name, &local_path)
+            .upload(self.platform.clone(), &name, &local_path)
             .await
     }
 
@@ -646,7 +647,7 @@ mod tests {
             .push(Step::UploadArtifact(Box::new(UploadArtifact {
                 id: "upload".to_string(),
                 upload: "${{ inputs.region }}/artifact".to_string(),
-                name: "artifact-name".to_string(),
+                name: "artifact-${{ inputs.region }}".to_string(),
                 condition: None,
             })));
 
@@ -675,6 +676,61 @@ mod tests {
 
         // Assert
         assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    pub async fn upload_artifact_step_with_expr_name_resolving_to_invalid_name_fails() {
+        let logger = Logger::mock().into_arc();
+        let mut action = Action::default();
+        let platform = Platform::mock().into_arc();
+        let artifacts = Artifacts::mock().into_arc();
+        let regex = Regex::new(EXPR_REGEX).unwrap();
+        let config = BldConfig::default().into_arc();
+        let fs = FileSystem::local(config.clone()).into_arc();
+        let run_ctx = Context::mock().into_arc();
+        let regex_cache = RegexCache::mock().into_arc();
+        let package_manager = PackageManager::new(config.clone()).into_arc();
+
+        let mut inputs = HashMap::new();
+        inputs.insert("region".to_string(), "../eu-west".to_string());
+        let rctx = CommonReadonlyRuntimeExprContext {
+            inputs: crate::expr::v3::context::text_inputs(&inputs),
+            ..Default::default()
+        };
+
+        action
+            .steps
+            .push(Step::UploadArtifact(Box::new(UploadArtifact {
+                id: "upload".to_string(),
+                upload: "artifact".to_string(),
+                name: "${{ inputs.region }}".to_string(),
+                condition: None,
+            })));
+
+        let mut state = ActionState::default();
+        for step in &action.steps {
+            state.add_node(step.id());
+        }
+
+        let runner = ActionRunner {
+            logger,
+            action,
+            platform,
+            artifacts,
+            expr_regex: regex,
+            expr_rctx: rctx,
+            state,
+            config,
+            fs,
+            run_ctx,
+            regex_cache,
+            package_manager,
+            working_dir: None,
+        };
+
+        let result = runner.execute().await;
+
+        assert!(result.is_err());
     }
 
     #[tokio::test]

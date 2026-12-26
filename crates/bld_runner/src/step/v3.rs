@@ -192,7 +192,7 @@ impl Step {
             }
 
             Step::UploadArtifact(upload) => {
-                let mut values = vec![upload.upload.as_str()];
+                let mut values = vec![upload.upload.as_str(), upload.name.as_str()];
                 if let Some(cond) = upload.condition.as_deref() {
                     values.push(cond);
                 }
@@ -1012,6 +1012,48 @@ mod tests {
                 upload: "report.xml".to_string(),
                 name: "test-report".to_string(),
                 condition: Some("${{ true }} ${{ false }}".to_string()),
+            })));
+
+        let result = validate_action(&action).await;
+
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    pub async fn upload_artifact_name_with_expression_passes_validation() {
+        let mut action = Action::default();
+        action.steps.push(Step::ComplexSh(Box::new(ShellCommand {
+            id: "build".to_string(),
+            name: None,
+            working_dir: None,
+            run: "echo \"value=ok\" >> $BLD_OUTPUTS".to_string(),
+            condition: None,
+            strategy: None,
+        })));
+        action
+            .steps
+            .push(Step::UploadArtifact(Box::new(UploadArtifact {
+                id: "upload".to_string(),
+                upload: "report.xml".to_string(),
+                name: "report-${{ steps.build.outputs.value }}".to_string(),
+                condition: None,
+            })));
+
+        let result = validate_action(&action).await;
+
+        assert!(result.is_ok(), "unexpected error: {:?}", result.err());
+    }
+
+    #[tokio::test]
+    pub async fn upload_artifact_name_with_unknown_step_output_fails_validation() {
+        let mut action = Action::default();
+        action
+            .steps
+            .push(Step::UploadArtifact(Box::new(UploadArtifact {
+                id: "upload".to_string(),
+                upload: "report.xml".to_string(),
+                name: "report-${{ steps.missing.outputs.value }}".to_string(),
+                condition: None,
             })));
 
         let result = validate_action(&action).await;

@@ -408,9 +408,10 @@ impl<S: RootState> JobRunner<S> {
 
     async fn upload_artifact(&mut self, upload: &UploadArtifact) -> Result<()> {
         let local_path = self.resolve_artifact_path(&upload.upload)?;
+        let name = self.eval_all_expr(&upload.name)?;
         self.options
             .artifacts
-            .upload(self.platform()?.clone(), &upload.name, &local_path)
+            .upload(self.platform()?.clone(), &name, &local_path)
             .await
     }
 
