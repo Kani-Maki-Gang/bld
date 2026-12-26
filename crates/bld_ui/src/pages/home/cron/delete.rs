@@ -68,7 +68,7 @@ pub fn CronJobDeleteButton(#[prop()] id: String) -> impl IntoView {
             variant=ButtonVariant::DangerGhost
             icon="iconoir-trash"
             title="Delete cron job"
-            class="!size-[26px] !rounded-[7px]"
+            class="size-[26px]! rounded-[7px]!"
             on:click=move |_| {
                 let id = id.clone();
                 dialog.open(move || view! { <CronJobDeleteDialog id=id /> })

@@ -1,6 +1,6 @@
 use leptos::*;
 
-const INPUT_CLASS: &str = "w-full h-9 rounded-[9px] border border-line-strong bg-raised px-[11px] text-[12.5px] text-ink placeholder:text-ink-faint outline-none transition-shadow focus:border-accent focus:shadow-[0_0_0_3px_rgba(108,92,245,.14)] disabled:bg-[#101218] disabled:text-ink-muted disabled:border-line";
+const INPUT_CLASS: &str = "w-full h-9 rounded-[9px] border border-line-strong bg-raised px-[11px] text-[12.5px] text-ink placeholder:text-ink-faint outline-hidden transition-shadow focus:border-accent focus:shadow-[0_0_0_3px_rgba(108,92,245,.14)] disabled:bg-[#101218] disabled:text-ink-muted disabled:border-line";
 
 #[component]
 pub fn Input(
@@ -42,7 +42,7 @@ pub fn SearchInput(
         <label class=class>
             <span class="size-[11px] shrink-0 border-[1.5px] border-ink-faint rounded-full"></span>
             <input
-                class="grow min-w-0 bg-transparent outline-none text-[12.5px] text-ink placeholder:text-ink-faint"
+                class="grow min-w-0 bg-transparent outline-hidden text-[12.5px] text-ink placeholder:text-ink-faint"
                 placeholder=placeholder
                 prop:value=move || value.get()
                 on:input=move |ev| value.set(event_target_value(&ev))

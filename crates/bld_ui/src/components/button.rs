@@ -44,7 +44,7 @@ pub fn button_classes(variant: ButtonVariant, size: ButtonSize) -> String {
         }
     };
     format!(
-        "inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed {size} {variant}"
+        "inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors duration-150 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed {size} {variant}"
     )
 }
 
