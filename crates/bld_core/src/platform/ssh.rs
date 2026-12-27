@@ -119,7 +119,7 @@ impl Ssh {
         let mut instance = Self {
             session,
             env: HashMap::new(),
-            outputs_dir: path!["tmp", "bld_outputs"],
+            outputs_dir: path!["/tmp", format!("bld_outputs_{}", Uuid::new_v4())],
         };
         instance.set_auth(connect.user, &connect.auth).await?;
         instance.set_env(execution.pipeline_env, execution.env);
@@ -434,11 +434,11 @@ mod tests {
         .into_iter()
         .collect();
 
-        let command = command_with_env(&env, "tmp/bld_outputs/id", None, &None, "echo $A");
+        let command = command_with_env(&env, "/tmp/bld_outputs/id", None, &None, "echo $A");
 
         assert_eq!(
             command,
-            "export A='it'\\''s' B='two words' BLD_OUTPUTS='tmp/bld_outputs/id' && echo $A"
+            "export A='it'\\''s' B='two words' BLD_OUTPUTS='/tmp/bld_outputs/id' && echo $A"
         );
     }
 
@@ -446,7 +446,7 @@ mod tests {
     fn command_with_env_changes_to_the_working_dir() {
         let command = command_with_env(
             &HashMap::new(),
-            "tmp/bld_outputs/id",
+            "/tmp/bld_outputs/id",
             None,
             &Some("/opt/app".to_string()),
             "make",
@@ -454,7 +454,7 @@ mod tests {
 
         assert_eq!(
             command,
-            "export BLD_OUTPUTS='tmp/bld_outputs/id' && cd /opt/app && make"
+            "export BLD_OUTPUTS='/tmp/bld_outputs/id' && cd /opt/app && make"
         );
     }
 
@@ -462,7 +462,7 @@ mod tests {
     fn command_with_env_runs_the_command_with_the_provided_shell() {
         let command = command_with_env(
             &HashMap::new(),
-            "tmp/bld_outputs/id",
+            "/tmp/bld_outputs/id",
             Some("sh"),
             &None,
             "echo 'hi'",
@@ -470,7 +470,7 @@ mod tests {
 
         assert_eq!(
             command,
-            "export BLD_OUTPUTS='tmp/bld_outputs/id' && sh -c 'echo '\\''hi'\\'''"
+            "export BLD_OUTPUTS='/tmp/bld_outputs/id' && sh -c 'echo '\\''hi'\\'''"
         );
     }
 }
