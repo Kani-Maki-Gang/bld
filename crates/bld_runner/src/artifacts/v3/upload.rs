@@ -48,7 +48,7 @@ impl<'a> Validate<'a> for UploadArtifact {
         debug!("Validating artifact's name");
         ctx.push_section("name");
         if ctx.contains_expressions(&self.name) {
-            ctx.append_error("Expressions not supported");
+            ctx.validate_expressions(&self.name, ExprScope::Runtime);
         } else if let Err(e) = validate_artifact_name(&self.name) {
             ctx.append_error(&e.to_string());
         }
