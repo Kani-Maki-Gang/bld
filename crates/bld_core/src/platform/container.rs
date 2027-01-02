@@ -235,6 +235,7 @@ impl Container {
         logger: Arc<Logger>,
         shell: Option<&str>,
         working_dir: &Option<String>,
+        env: Option<&HashMap<String, String>>,
         input: &str,
     ) -> Result<HashMap<String, String>> {
         let outputs_path = path![&self.outputs_dir, Uuid::new_v4().to_string()]
@@ -249,8 +250,14 @@ impl Container {
             .or_else(|| Some(input.to_string()))
             .unwrap();
 
+        let extra_env: Vec<String> = env
+            .into_iter()
+            .flatten()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
         let outputs_env = format!("{BLD_OUTPUTS_ENV_VAR_V3}={}", outputs_path);
         let mut env: Vec<&str> = self.env.iter().map(String::as_str).collect();
+        env.extend(extra_env.iter().map(String::as_str));
         env.push(&outputs_env);
 
         let options = CreateExecOptions {

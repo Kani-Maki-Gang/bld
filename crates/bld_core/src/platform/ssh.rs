@@ -31,12 +31,21 @@ fn outputs_dir(id: &str) -> PathBuf {
 
 fn command_with_env(
     env: &HashMap<String, String>,
+    extra_env: Option<&HashMap<String, String>>,
     outputs_file: &str,
     shell: Option<&str>,
     working_dir: &Option<String>,
     input: &str,
 ) -> String {
-    let mut vars: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let mut merged: HashMap<&str, &str> =
+        env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    merged.extend(
+        extra_env
+            .into_iter()
+            .flatten()
+            .map(|(k, v)| (k.as_str(), v.as_str())),
+    );
+    let mut vars: Vec<(&str, &str)> = merged.into_iter().collect();
     vars.sort();
     vars.push((BLD_OUTPUTS_ENV_VAR_V3, outputs_file));
 
@@ -398,13 +407,14 @@ impl Ssh {
         logger: Arc<Logger>,
         shell: Option<&str>,
         working_dir: &Option<String>,
+        env: Option<&HashMap<String, String>>,
         input: &str,
     ) -> Result<HashMap<String, String>> {
         let outputs_file = path![&self.outputs_dir, Uuid::new_v4().to_string()]
             .display()
             .to_string();
 
-        let command = command_with_env(&self.env, &outputs_file, shell, working_dir, input);
+        let command = command_with_env(&self.env, env, &outputs_file, shell, working_dir, input);
         let (output, exit_status) = self.exec(&command).await?;
 
         logger.write(output).await?;
@@ -454,7 +464,7 @@ mod tests {
         .into_iter()
         .collect();
 
-        let command = command_with_env(&env, "/tmp/bld_outputs/id", None, &None, "echo $A");
+        let command = command_with_env(&env, None, "/tmp/bld_outputs/id", None, &None, "echo $A");
 
         assert_eq!(
             command,
@@ -463,9 +473,40 @@ mod tests {
     }
 
     #[test]
+    fn command_with_env_applies_extra_env_over_the_platform_env() {
+        let env: HashMap<String, String> = [
+            ("A".to_string(), "platform".to_string()),
+            ("B".to_string(), "platform".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let extra_env: HashMap<String, String> = [
+            ("B".to_string(), "step".to_string()),
+            ("C".to_string(), "step".to_string()),
+        ]
+        .into_iter()
+        .collect();
+
+        let command = command_with_env(
+            &env,
+            Some(&extra_env),
+            "tmp/bld_outputs/id",
+            None,
+            &None,
+            "echo $B",
+        );
+
+        assert_eq!(
+            command,
+            "export A='platform' B='step' C='step' BLD_OUTPUTS='tmp/bld_outputs/id' && echo $B"
+        );
+    }
+
+    #[test]
     fn command_with_env_changes_to_the_working_dir() {
         let command = command_with_env(
             &HashMap::new(),
+            None,
             "/tmp/bld_outputs/id",
             None,
             &Some("/opt/app".to_string()),
@@ -482,6 +523,7 @@ mod tests {
     fn command_with_env_runs_the_command_with_the_provided_shell() {
         let command = command_with_env(
             &HashMap::new(),
+            None,
             "/tmp/bld_outputs/id",
             Some("sh"),
             &None,

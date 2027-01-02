@@ -46,6 +46,7 @@ pub enum PlatformMessage {
         logger: Arc<Logger>,
         shell: Option<String>,
         working_dir: Option<String>,
+        env: Option<HashMap<String, String>>,
         command: String,
         resp_tx: oneshot::Sender<Result<HashMap<String, String>>>,
     },
@@ -93,10 +94,11 @@ impl PlatformBackend {
                     logger,
                     shell,
                     working_dir,
+                    env,
                     command,
                     resp_tx,
                 } => {
-                    let res = self.shell(logger, shell, working_dir, command).await;
+                    let res = self.shell(logger, shell, working_dir, env, command).await;
                     resp_tx
                         .send(res)
                         .map_err(|_| anyhow!("oneshot channel closed"))?;
@@ -128,10 +130,17 @@ impl PlatformBackend {
         logger: Arc<Logger>,
         shell: Option<String>,
         working_dir: Option<String>,
+        env: Option<HashMap<String, String>>,
         command: String,
     ) -> Result<HashMap<String, String>> {
         self.ssh
-            .sh(logger, shell.as_deref(), &working_dir, &command)
+            .sh(
+                logger,
+                shell.as_deref(),
+                &working_dir,
+                env.as_ref(),
+                &command,
+            )
             .await
     }
 
@@ -255,13 +264,16 @@ impl Platform {
         &self,
         logger: Arc<Logger>,
         working_dir: &Option<String>,
+        env: Option<&HashMap<String, String>>,
         command: &str,
     ) -> Result<HashMap<String, String>> {
         let shell = self.shell.as_deref();
         match &self.inner {
-            PlatformType::Machine(machine) => machine.sh(logger, shell, working_dir, command).await,
+            PlatformType::Machine(machine) => {
+                machine.sh(logger, shell, working_dir, env, command).await
+            }
             PlatformType::Container(container) => {
-                container.sh(logger, shell, working_dir, command).await
+                container.sh(logger, shell, working_dir, env, command).await
             }
             PlatformType::Ssh(ssh) => {
                 let (resp_tx, resp_rx) = oneshot::channel();
@@ -270,6 +282,7 @@ impl Platform {
                     logger,
                     shell: self.shell.clone(),
                     working_dir: working_dir.clone(),
+                    env: env.cloned(),
                     command: command.to_string(),
                     resp_tx,
                 })

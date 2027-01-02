@@ -517,7 +517,7 @@ impl<S: RootState> JobRunner<S> {
         debug!("sending command to platform");
         let outputs = self
             .platform()?
-            .shell(self.options.logger.clone(), &working_dir, &command)
+            .shell(self.options.logger.clone(), &working_dir, None, &command)
             .await?;
 
         self.options.state.set_outputs(step_id, outputs)?;
@@ -2080,7 +2080,7 @@ steps:
             runner.platform.is_none(),
             "expected a skipped job to never build a platform"
         );
-        assert!(runner.is_skipped());
+        assert!(runner.is_skipped().is_some());
         assert!(
             rx.try_recv().is_err(),
             "expected no platform to be registered with the run context"

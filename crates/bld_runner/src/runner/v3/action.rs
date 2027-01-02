@@ -105,7 +105,12 @@ impl<S: RootState> ActionRunner<S> {
         let working_dir = self.resolve_working_dir(working_dir)?;
         let outputs = self
             .platform
-            .shell(self.logger.clone(), &working_dir, &cmd)
+            .shell(
+                self.logger.clone(),
+                &working_dir,
+                Some(self.expr_rctx.env.as_ref()),
+                &cmd,
+            )
             .await?;
 
         self.state.set_outputs(step_id, outputs)?;

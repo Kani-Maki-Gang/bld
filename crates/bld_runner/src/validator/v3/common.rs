@@ -100,6 +100,7 @@ pub struct ValidatorReadonlyRuntimeExprContext {
     pub config: Arc<BldConfig>,
     pub inputs: HashMap<String, ExprType>,
     pub env: HashSet<String>,
+    pub any_env: bool,
     pub run_id: String,
     pub run_start_time: String,
 }
@@ -116,9 +117,15 @@ impl ValidatorReadonlyRuntimeExprContext {
             config,
             inputs,
             env,
+            any_env: false,
             run_id,
             run_start_time,
         }
+    }
+
+    pub fn with_any_env(mut self) -> Self {
+        self.any_env = true;
+        self
     }
 }
 
@@ -139,10 +146,11 @@ impl<'a> ReadonlyRuntimeExprContext<'a> for ValidatorReadonlyRuntimeExprContext 
     }
 
     fn get_env(&'a self, name: &'a str) -> Result<ExprValue<'a>> {
-        self.env
-            .get(name)
-            .map(|_| ExprValue::Unknown(Some(ExprType::Text)))
-            .ok_or_else(|| anyhow!("env variable '{name}' not found"))
+        if self.any_env || self.env.contains(name) {
+            Ok(ExprValue::Unknown(Some(ExprType::Text)))
+        } else {
+            Err(anyhow!("env variable '{name}' not found"))
+        }
     }
 
     fn get_run_id(&'a self) -> &'a str {
@@ -439,6 +447,10 @@ impl<'a, V: Validate<'a> + for<'x> EvalObject<'x>> ValidatorContext<'a> for Comm
         parser::object_refs(&self.expr_regex, value, "matrix")
     }
 
+    fn step_output_refs(&self, value: &str) -> Vec<String> {
+        parser::step_output_refs(&self.expr_regex, value)
+    }
+
     fn job_output_refs(&self, value: &str) -> Vec<String> {
         let mut result = Vec::new();
         for entry in self.expr_regex.find_iter(value) {
@@ -516,6 +528,7 @@ impl<'a, V: Validate<'a> + for<'x> EvalObject<'x>> ValidatorContext<'a> for Comm
                     self.eval_condition_expression(condition, &START_OF_RUN_WCTX)
                 }
                 ExprScope::Runtime => {
+                    self.validate_job_output_refs(condition);
                     let Some(expr_wctx) = self.runtime_wctx() else {
                         return;
                     };

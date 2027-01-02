@@ -194,7 +194,7 @@ impl<'a> Validate<'a> for Job {
         if let Some(strategy) = self.strategy.as_ref() {
             debug!("Validating job's {} strategy section", self.id);
             ctx.push_section("strategy");
-            // A job's strategy and condition are resolved before any of its steps have run.
+            // A job's strategy is resolved before any of its steps have run.
             strategy.validate_in_scope(ctx, ExprScope::StartOfRun).await;
             ctx.pop_section();
         }
@@ -202,7 +202,14 @@ impl<'a> Validate<'a> for Job {
         if let Some(condition) = &self.condition {
             debug!("Validating job's {} if condition", self.id);
             ctx.push_section("if");
+            // A job's condition can read the outputs of the jobs it needs, but it is evaluated
+            // before any of its own steps have run.
             ctx.validate_condition(condition, ExprScope::Runtime);
+            for name in ctx.step_output_refs(condition) {
+                ctx.append_error(&format!(
+                    "'{name}' is not available in the condition of a job, it is evaluated before any of the job's steps have run"
+                ));
+            }
             validate_matrix_refs(ctx, condition, &HashSet::new());
             ctx.pop_section();
         }
@@ -474,55 +481,63 @@ mod tests {
             MatrixValue::Expr("${{ steps.build.outputs.oses }}".to_string()),
         );
 
+        let condition_error = "'steps.build.outputs.ok' is not available in the condition of a job";
+        let strategy_error = "is not available at the start of a run";
+
+        // A job's condition and strategy are resolved before any of its steps have run.
         let data = vec![
-            // A job's condition and strategy are resolved before any of its steps have run.
-            Job {
-                condition: Some("${{ steps.build.outputs.ok == \"yes\" }}".to_string()),
-                steps: vec![Step::ComplexSh(Box::new(ShellCommand {
-                    id: "build".to_string(),
-                    run: "echo hello".to_string(),
+            (
+                Job {
+                    condition: Some("${{ steps.build.outputs.ok == \"yes\" }}".to_string()),
+                    steps: vec![Step::ComplexSh(Box::new(ShellCommand {
+                        id: "build".to_string(),
+                        run: "echo hello".to_string(),
+                        ..Default::default()
+                    }))],
                     ..Default::default()
-                }))],
-                ..Default::default()
-            },
-            Job {
-                strategy: Some(Strategy {
-                    matrix,
-                    fail_fast: None,
-                }),
-                steps: vec![Step::ComplexSh(Box::new(ShellCommand {
-                    id: "build".to_string(),
-                    run: "echo ${{ matrix.os }}".to_string(),
+                },
+                condition_error,
+            ),
+            (
+                Job {
+                    strategy: Some(Strategy {
+                        matrix,
+                        fail_fast: None,
+                    }),
+                    steps: vec![Step::ComplexSh(Box::new(ShellCommand {
+                        id: "build".to_string(),
+                        run: "echo ${{ matrix.os }}".to_string(),
+                        ..Default::default()
+                    }))],
                     ..Default::default()
-                }))],
-                ..Default::default()
-            },
-            Job {
-                strategy: Some(Strategy {
-                    matrix: matrix_of(vec![("os", vec!["linux"])]),
-                    fail_fast: Some(FailFastValue::Expr(
-                        "${{ steps.build.outputs.ff == \"yes\" }}".to_string(),
-                    )),
-                }),
-                steps: vec![Step::ComplexSh(Box::new(ShellCommand {
-                    id: "build".to_string(),
-                    run: "echo ${{ matrix.os }}".to_string(),
+                },
+                strategy_error,
+            ),
+            (
+                Job {
+                    strategy: Some(Strategy {
+                        matrix: matrix_of(vec![("os", vec!["linux"])]),
+                        fail_fast: Some(FailFastValue::Expr(
+                            "${{ steps.build.outputs.ff == \"yes\" }}".to_string(),
+                        )),
+                    }),
+                    steps: vec![Step::ComplexSh(Box::new(ShellCommand {
+                        id: "build".to_string(),
+                        run: "echo ${{ matrix.os }}".to_string(),
+                        ..Default::default()
+                    }))],
                     ..Default::default()
-                }))],
-                ..Default::default()
-            },
+                },
+                strategy_error,
+            ),
         ];
 
-        for job in data {
+        for (job, expected) in data {
             let result = validate_job(job).await;
             let Err(e) = result else {
                 panic!("expected an error for a runtime value");
             };
-            assert!(
-                e.to_string()
-                    .contains("is not available at the start of a run"),
-                "{e}"
-            );
+            assert!(e.to_string().contains(expected), "{e}");
         }
     }
 

@@ -126,6 +126,7 @@ impl Machine {
         logger: Arc<Logger>,
         shell: Option<&str>,
         working_dir: &Option<String>,
+        env: Option<&HashMap<String, String>>,
         input: &str,
     ) -> Result<HashMap<String, String>> {
         let id = Uuid::new_v4();
@@ -144,6 +145,9 @@ impl Machine {
         };
         shell.kill_on_drop(true);
         shell.envs(&self.env);
+        if let Some(env) = env {
+            shell.envs(env);
+        }
         shell.env(BLD_OUTPUTS_ENV_VAR_V3, &outputs_file);
         shell.current_dir(current_dir);
 
@@ -320,6 +324,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sh_applies_extra_env_over_the_platform_env() {
+        let config = BldConfig {
+            root_dir: std::env::temp_dir().display().to_string(),
+            ..Default::default()
+        }
+        .into_arc();
+        let id = format!("machine-extra-env-test-{}", Uuid::new_v4());
+        let platform_env: HashMap<String, String> = [
+            ("KEPT".to_string(), "platform".to_string()),
+            ("OVERRIDDEN".to_string(), "platform".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let machine = Machine::new(&id, config, &HashMap::new(), platform_env.into_arc())
+            .await
+            .unwrap();
+        let extra_env: HashMap<String, String> = [
+            ("OVERRIDDEN".to_string(), "step".to_string()),
+            ("ADDED".to_string(), "step".to_string()),
+        ]
+        .into_iter()
+        .collect();
+
+        let outputs = machine
+            .sh(
+                Logger::mock().into_arc(),
+                Some("sh"),
+                &None,
+                Some(&extra_env),
+                "echo \"kept=$KEPT\" >> $BLD_OUTPUTS && echo \"overridden=$OVERRIDDEN\" >> $BLD_OUTPUTS && echo \"added=$ADDED\" >> $BLD_OUTPUTS",
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(outputs.get("kept"), Some(&"platform".to_string()));
+        assert_eq!(outputs.get("overridden"), Some(&"step".to_string()));
+        assert_eq!(outputs.get("added"), Some(&"step".to_string()));
+
+        machine.dispose().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn dropping_a_running_shell_kills_its_process() {
         let config = BldConfig {
             root_dir: std::env::temp_dir().display().to_string(),
@@ -338,6 +384,7 @@ mod tests {
                 Logger::mock().into_arc(),
                 None,
                 &None,
+                None,
                 "sleep 1 && echo x > marker",
             ),
         )

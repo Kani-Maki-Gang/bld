@@ -31,6 +31,7 @@ pub trait ValidatorContext<'a> {
     fn set_matrix_type(&mut self, key: &str, ty: Option<ExprType>);
     fn remove_matrix_type(&mut self, key: &str);
     fn matrix_refs(&self, value: &str) -> Vec<String>;
+    fn step_output_refs(&self, value: &str) -> Vec<String>;
     fn job_output_refs(&self, value: &str) -> Vec<String>;
     fn validate_file_path(&mut self, value: &'a str);
     fn validate_env(&mut self, env: &'a HashMap<String, String>, scope: ExprScope);
