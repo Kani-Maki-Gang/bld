@@ -56,8 +56,8 @@ pub struct HistCommand {
     #[arg(
         short = 'x',
         long = "state",
-        default_value = "running",
-        help = "Filter the history with state. Possible values are all, initial, queued, running, finished"
+        default_value = "running,waiting",
+        help = "Filter the history with one or more comma separated states. Possible values are all, initial, queued, running, waiting, finished, faulted"
     )]
     state: String,
 

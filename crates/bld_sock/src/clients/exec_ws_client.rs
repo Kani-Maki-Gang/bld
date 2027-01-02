@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
-use anyhow::Result;
-use awc::ws::Frame;
+use anyhow::{Result, anyhow};
+use awc::ws::{CloseCode, CloseReason, Frame};
 use bld_config::BldConfig;
 use bld_core::context::Context;
 use bld_core::logger::Logger;
@@ -11,6 +11,7 @@ use tracing::{debug, error};
 
 pub struct ExecClient {
     run_id: Option<String>,
+    outputs: Option<HashMap<String, String>>,
     server: String,
     logger: Arc<Logger>,
     context: Arc<Context>,
@@ -34,6 +35,7 @@ impl ExecClient {
 
         Ok(Self {
             run_id: None,
+            outputs: None,
             server,
             logger,
             context,
@@ -41,7 +43,7 @@ impl ExecClient {
         })
     }
 
-    pub async fn run(mut self, message: ExecClientMessage) -> Result<()> {
+    pub async fn run(mut self, message: ExecClientMessage) -> Result<HashMap<String, String>> {
         debug!("sending message to socket: {:?}", message);
         self.sock.text(&message).await?;
 
@@ -58,7 +60,9 @@ impl ExecClient {
                         .await
                         .map_err(|e| error!("{e}"));
                 }
-                Frame::Close(_) => break Ok(()),
+                Frame::Close(reason) => {
+                    break run_result(&self.server, reason, self.outputs.take());
+                }
                 _ => {}
             }
         };
@@ -88,8 +92,61 @@ impl ExecClient {
             ExecServerMessage::Log { content } => {
                 self.logger.write_line(content).await?;
             }
+
+            ExecServerMessage::Outputs { outputs } => {
+                self.outputs = Some(outputs);
+            }
         }
 
         Ok(())
+    }
+}
+
+fn run_result(
+    server: &str,
+    reason: Option<CloseReason>,
+    outputs: Option<HashMap<String, String>>,
+) -> Result<HashMap<String, String>> {
+    match (reason, outputs) {
+        (Some(reason), _) if reason.code != CloseCode::Normal => Err(anyhow!(
+            "remote run on server {server} failed{}",
+            reason
+                .description
+                .map(|d| format!(": {d}"))
+                .unwrap_or_default()
+        )),
+        (_, Some(outputs)) => Ok(outputs),
+        (_, None) => Err(anyhow!(
+            "remote run on server {server} ended without completing"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outputs() -> HashMap<String, String> {
+        HashMap::from([("version".to_string(), "1.0".to_string())])
+    }
+
+    #[test]
+    fn run_result_returns_outputs_on_normal_close() {
+        let reason = Some(CloseCode::Normal.into());
+        assert_eq!(run_result("s", reason, Some(outputs())).unwrap(), outputs());
+        assert_eq!(run_result("s", None, Some(outputs())).unwrap(), outputs());
+    }
+
+    #[test]
+    fn run_result_fails_on_error_close() {
+        let reason = Some(CloseCode::Error.into());
+        assert!(run_result("s", reason, Some(outputs())).is_err());
+    }
+
+    #[test]
+    fn run_result_fails_on_normal_close_without_outputs() {
+        let reason = Some(CloseCode::Normal.into());
+        assert!(run_result("s", reason, None).is_err());
+        assert!(run_result("s", None, None).is_err());
     }
 }

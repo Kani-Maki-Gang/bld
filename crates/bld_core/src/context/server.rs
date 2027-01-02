@@ -9,7 +9,9 @@ use bld_models::{
         self, InsertPipelineRunContainer, PRC_STATE_FAULTED, PRC_STATE_KEEP_ALIVE,
         PRC_STATE_REMOVED, PipelineRunContainers,
     },
-    pipeline_runs::{self, PR_STATE_FAULTED, PR_STATE_FINISHED, PR_STATE_RUNNING},
+    pipeline_runs::{
+        self, PR_STATE_FAULTED, PR_STATE_FINISHED, PR_STATE_RUNNING, PR_STATE_WAITING,
+    },
 };
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;
@@ -23,6 +25,7 @@ pub enum ServerContextMessage {
     AddPlatform(Arc<Platform>),
     RemovePlatform(String),
     SetPipelineAsRunning(String),
+    SetPipelineAsWaiting(String),
     SetPipelineAsFinished(String),
     SetPipelineAsFaulted(String),
     AddContainer {
@@ -97,6 +100,11 @@ impl ServerContextBackend {
 
                 ServerContextMessage::SetPipelineAsRunning(run_id) => {
                     self.update_pipeline_state(&run_id, PR_STATE_RUNNING)
+                        .await?;
+                }
+
+                ServerContextMessage::SetPipelineAsWaiting(run_id) => {
+                    self.update_pipeline_state(&run_id, PR_STATE_WAITING)
                         .await?;
                 }
 
@@ -198,7 +206,7 @@ impl ServerContextBackend {
     async fn cleanup_remote_run(&self, run: &RemoteRun) -> Result<()> {
         let server = self.config.server(&run.server)?;
         let auth_path = self.config.auth_full_path(&server.name);
-        let url = format!("{}/stop", server.base_url_http());
+        let url = format!("{}/v1/stop", server.base_url_http());
 
         let _: String = Request::post(&url)
             .auth(&auth_path)

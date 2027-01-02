@@ -85,6 +85,7 @@ impl BldCommand for WorkerCommand {
             let artifacts_store = ArtifactsStore::Server(conn.clone());
 
             let (worker_tx, worker_rx) = channel(4096);
+            let (replies_tx, replies_rx) = channel(16);
             let worker_tx = Some(worker_tx).into_arc();
             let logger = Logger::file(config.clone(), &run_id).await?.into_arc();
             let context = Context::server(config.clone(), conn.clone(), &run_id).into_arc();
@@ -97,7 +98,10 @@ impl BldCommand for WorkerCommand {
                 else {
                     return;
                 };
-                let _ = client.run(worker_rx).await.inspect_err(|e| error!("{e}"));
+                let _ = client
+                    .run(worker_rx, replies_tx)
+                    .await
+                    .inspect_err(|e| error!("{e}"));
             });
 
             let runner_handle = spawn(async move {
@@ -112,6 +116,7 @@ impl BldCommand for WorkerCommand {
                     .inputs(inputs)
                     .context(context)
                     .ipc(worker_tx)
+                    .supervisor_replies(replies_rx)
                     .signals(signals_rx)
                     .package_manager(package_manager)
                     .artifacts_store(artifacts_store)

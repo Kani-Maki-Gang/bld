@@ -20,6 +20,23 @@ pub enum ServerMessages {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum WorkerMessages {
     Ack,
-    WhoAmI { pid: u32 },
+    WhoAmI {
+        pid: u32,
+    },
+    /// The first job of the run is about to wait for a remote run.
+    BeginWait,
+    /// None of the jobs of the run wait for a remote run anymore.
+    EndWait,
+    /// Every active job of the run is waiting, so its slot can be used by another run.
+    Park,
+    /// A job of a parked run can continue, so the run needs a slot again.
+    Resume,
     Completed,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub enum SupervisorMessages {
+    WaitAccepted,
+    WaitRejected,
+    Resumed,
 }

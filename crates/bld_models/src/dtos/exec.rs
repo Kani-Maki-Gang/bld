@@ -17,4 +17,5 @@ pub enum ExecClientMessage {
 pub enum ExecServerMessage {
     QueuedRun { run_id: String },
     Log { content: String },
+    Outputs { outputs: HashMap<String, String> },
 }

@@ -230,7 +230,7 @@ impl RunAdapter {
         )
         .await?;
 
-        client.run(data).await
+        client.run(data).await.map(|_| ())
     }
 
     async fn run_http(mode: HttpRequest) -> Result<()> {

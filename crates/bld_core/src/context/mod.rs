@@ -152,6 +152,16 @@ impl Context {
             .map_err(|e| anyhow!("{e}"))
     }
 
+    pub async fn set_pipeline_as_waiting(&self, run_id: String) -> Result<()> {
+        let Self::Server { tx, .. } = self else {
+            return Ok(());
+        };
+
+        tx.send(ServerContextMessage::SetPipelineAsWaiting(run_id))
+            .await
+            .map_err(|e| anyhow!("{e}"))
+    }
+
     pub async fn set_pipeline_as_finished(&self, run_id: String) -> Result<()> {
         let Self::Server { tx, .. } = self else {
             return Ok(());

@@ -128,7 +128,7 @@ fn MonitHeader(
                 </Button>
                 <Show
                     when=move || {
-                        matches!(state(), RunState::Running | RunState::Queued | RunState::Initial)
+                        matches!(state(), RunState::Running | RunState::Waiting | RunState::Queued | RunState::Initial)
                     }
                     fallback=|| view! {}
                 >

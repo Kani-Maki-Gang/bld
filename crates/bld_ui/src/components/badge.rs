@@ -5,6 +5,7 @@ pub enum RunState {
     Initial,
     Queued,
     Running,
+    Waiting,
     Finished,
     Faulted,
     NoRun,
@@ -16,6 +17,7 @@ impl RunState {
             "initial" => Self::Initial,
             "queued" => Self::Queued,
             "running" => Self::Running,
+            "waiting" => Self::Waiting,
             "finished" => Self::Finished,
             "faulted" => Self::Faulted,
             _ => Self::NoRun,
@@ -27,6 +29,7 @@ impl RunState {
             Self::Initial => "Initial",
             Self::Queued => "Queued",
             Self::Running => "Running",
+            Self::Waiting => "Waiting",
             Self::Finished => "Success",
             Self::Faulted => "Faulted",
             Self::NoRun => "No runs",
@@ -37,7 +40,7 @@ impl RunState {
         match self {
             Self::Initial | Self::NoRun => "text-ink-muted",
             Self::Queued => "text-warn",
-            Self::Running => "text-run",
+            Self::Running | Self::Waiting => "text-run",
             Self::Finished => "text-ok",
             Self::Faulted => "text-bad",
         }
@@ -48,6 +51,7 @@ impl RunState {
             Self::Initial | Self::NoRun => "bg-ink-muted",
             Self::Queued => "bg-warn",
             Self::Running => "bg-run animate-bld-pulse",
+            Self::Waiting => "bg-run",
             Self::Finished => "bg-ok",
             Self::Faulted => "bg-bad",
         }
@@ -56,7 +60,7 @@ impl RunState {
     pub fn tick_class(&self) -> &'static str {
         match self {
             Self::Initial | Self::Queued => "bg-warn",
-            Self::Running => "bg-run",
+            Self::Running | Self::Waiting => "bg-run",
             Self::Finished => "bg-ok",
             Self::Faulted => "bg-bad",
             Self::NoRun => "bg-line",
@@ -67,7 +71,7 @@ impl RunState {
         match self {
             Self::Initial | Self::NoRun => "bg-ink-muted/[.12] text-ink-muted",
             Self::Queued => "bg-warn/[.12] text-warn",
-            Self::Running => "bg-run/[.12] text-run",
+            Self::Running | Self::Waiting => "bg-run/[.12] text-run",
             Self::Finished => "bg-ok/[.12] text-ok",
             Self::Faulted => "bg-bad/[.12] text-bad",
         }

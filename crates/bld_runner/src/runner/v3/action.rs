@@ -23,7 +23,10 @@ use crate::{
         traits::EvalExpr,
     },
     external::v3::External,
-    runner::v3::state::{ActionState, RootState, State},
+    runner::{
+        activity::RunActivity,
+        v3::state::{ActionState, RootState, State},
+    },
     step::v3::{ShellCommand, Step},
     strategy::v3::Strategy,
 };
@@ -44,6 +47,7 @@ pub struct ActionRunner<S: RootState> {
     pub regex_cache: Arc<RegexCache>,
     pub package_manager: Arc<PackageManager>,
     pub working_dir: Option<String>,
+    pub activity: Arc<RunActivity>,
 }
 
 impl<S: RootState> ActionRunner<S> {
@@ -242,6 +246,7 @@ impl<S: RootState> ActionRunner<S> {
             .package_manager(self.package_manager.clone())
             .artifacts(self.artifacts.clone())
             .working_dir(self.working_dir.clone())
+            .activity(self.activity.clone())
             .is_child(true)
             .build()
             .await?;
@@ -267,25 +272,34 @@ impl<S: RootState> ActionRunner<S> {
         let inputs = self.variables_external(&details.with_as_text())?;
         let env = self.variables_external(&details.env)?;
 
-        debug!("establishing web socket connection with server {}", server);
+        // The connection is opened as part of the wait, since an idle one isn't read and would
+        // be closed by the server if the supervisor takes long to reply.
+        let run = async {
+            debug!("establishing web socket connection with server {}", server);
+            let client = ExecClient::connect(
+                self.config.clone(),
+                server.to_owned(),
+                self.logger.clone(),
+                self.run_ctx.clone(),
+            )
+            .await?;
 
-        let client = ExecClient::connect(
-            self.config.clone(),
-            server.to_owned(),
-            self.logger.clone(),
-            self.run_ctx.clone(),
-        )
-        .await?;
+            debug!("sending message for pipeline execution over the web socket");
+            client
+                .run(ExecClientMessage::EnqueueRun {
+                    name: uses.to_owned(),
+                    env: Some(env),
+                    inputs: Some(inputs),
+                })
+                .await
+        };
+        let outputs = self.activity.wait(run).await?;
 
-        debug!("sending message for pipeline execution over the web socket");
+        if details.strategy.is_none() {
+            self.state.set_outputs(&details.id, outputs)?;
+        }
 
-        client
-            .run(ExecClientMessage::EnqueueRun {
-                name: uses.to_owned(),
-                env: Some(env),
-                inputs: Some(inputs),
-            })
-            .await
+        Ok(())
     }
 
     fn variables_external(
@@ -364,6 +378,7 @@ impl ActionRunner<ActionState> {
         regex_cache: Arc<RegexCache>,
         package_manager: Arc<PackageManager>,
         working_dir: Option<String>,
+        activity: Arc<RunActivity>,
     ) -> Self {
         let mut state = ActionState::default();
         for step in &action.steps {
@@ -383,6 +398,7 @@ impl ActionRunner<ActionState> {
             regex_cache,
             package_manager,
             working_dir,
+            activity,
         }
     }
 
@@ -413,6 +429,7 @@ mod tests {
         },
         external::v3::External,
         outputs::v3::Output,
+        runner::activity::RunActivity,
         runner::v3::{
             ActionRunner, ActionState, RootState, State, state::MockRootState, test_utils::TempDir,
         },
@@ -437,6 +454,7 @@ mod tests {
         let package_manager = PackageManager::new(config.clone()).into_arc();
 
         let mut runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -493,6 +511,7 @@ mod tests {
         let package_manager = PackageManager::new(config.clone()).into_arc();
 
         let mut runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -599,6 +618,7 @@ mod tests {
         }
 
         let runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -662,6 +682,7 @@ mod tests {
         }
 
         let runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -718,6 +739,7 @@ mod tests {
         }
 
         let runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -776,6 +798,7 @@ mod tests {
         }
 
         let mut runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -840,6 +863,7 @@ mod tests {
         }
 
         let mut runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -908,6 +932,7 @@ mod tests {
         })));
 
         let runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -973,6 +998,7 @@ mod tests {
         })));
 
         let runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -1038,6 +1064,7 @@ mod tests {
         })));
 
         let runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -1086,6 +1113,7 @@ mod tests {
         }
 
         let runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -1151,6 +1179,7 @@ mod tests {
         state.set_outputs("build", outputs).unwrap();
 
         let mut runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -1203,6 +1232,7 @@ mod tests {
         );
 
         let mut runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -1293,6 +1323,7 @@ steps:
         }
 
         let runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -1394,6 +1425,7 @@ steps:
         }
 
         let runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger,
             action,
             platform,
@@ -1454,6 +1486,7 @@ steps:
         }
 
         let runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger: logger.clone(),
             action,
             platform,
@@ -1528,6 +1561,7 @@ steps:
         }
 
         let runner = ActionRunner {
+            activity: RunActivity::mock(),
             logger: logger.clone(),
             action,
             platform,
@@ -1575,6 +1609,7 @@ steps:
             RegexCache::mock().into_arc(),
             PackageManager::new(config).into_arc(),
             None,
+            RunActivity::mock(),
         )
     }
 

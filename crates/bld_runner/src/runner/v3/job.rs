@@ -33,7 +33,10 @@ use crate::{
     job::v3::Job,
     pipeline::v3::Pipeline,
     registry::v3::Registry,
-    runner::v3::state::{JobState, RootState, State},
+    runner::{
+        activity::RunActivity,
+        v3::state::{JobState, RootState, State},
+    },
     runs_on::v3::RunsOn,
     scalar::ScalarValue,
     step::v3::{ShellCommand, Step},
@@ -51,6 +54,7 @@ pub struct JobRunnerOptions<S: RootState> {
     pub expr_rctx: Arc<CommonReadonlyRuntimeExprContext>,
     pub package_manager: Arc<PackageManager>,
     pub artifacts: Arc<Artifacts>,
+    pub activity: Arc<RunActivity>,
     pub state: S,
 }
 
@@ -436,6 +440,7 @@ impl<S: RootState> JobRunner<S> {
             .package_manager(self.options.package_manager.clone())
             .artifacts(self.options.artifacts.clone())
             .working_dir(self.resolve_working_dir(&None)?)
+            .activity(self.options.activity.clone())
             .is_child(true)
             .build()
             .await?;
@@ -461,25 +466,34 @@ impl<S: RootState> JobRunner<S> {
         let inputs = self.variables_external(&details.with_as_text())?;
         let env = self.variables_external(&details.env)?;
 
-        debug!("establishing web socket connection with server {}", server);
+        // The connection is opened as part of the wait, since an idle one isn't read and would
+        // be closed by the server if the supervisor takes long to reply.
+        let run = async {
+            debug!("establishing web socket connection with server {}", server);
+            let client = ExecClient::connect(
+                self.options.config.clone(),
+                server.to_owned(),
+                self.options.logger.clone(),
+                self.options.run_ctx.clone(),
+            )
+            .await?;
 
-        let client = ExecClient::connect(
-            self.options.config.clone(),
-            server.to_owned(),
-            self.options.logger.clone(),
-            self.options.run_ctx.clone(),
-        )
-        .await?;
+            debug!("sending message for pipeline execution over the web socket");
+            client
+                .run(ExecClientMessage::EnqueueRun {
+                    name: uses.to_owned(),
+                    env: Some(env),
+                    inputs: Some(inputs),
+                })
+                .await
+        };
+        let outputs = self.options.activity.wait(run).await?;
 
-        debug!("sending message for pipeline execution over the web socket");
+        if details.strategy.is_none() {
+            self.options.state.set_outputs(&details.id, outputs)?;
+        }
 
-        client
-            .run(ExecClientMessage::EnqueueRun {
-                name: uses.to_owned(),
-                env: Some(env),
-                inputs: Some(inputs),
-            })
-            .await
+        Ok(())
     }
 
     fn variables_external(
@@ -761,6 +775,7 @@ mod tests {
         job::v3::Job,
         outputs::v3::Output,
         pipeline::v3::Pipeline,
+        runner::activity::RunActivity,
         runner::v3::{MockRootState, RootState, State, state::JobState, test_utils::TempDir},
         runs_on::v3::RunsOn,
         scalar::ScalarValue,
@@ -787,6 +802,7 @@ mod tests {
         let pipeline = Pipeline::default().into_arc();
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -848,6 +864,7 @@ mod tests {
         let pipeline = Pipeline::default().into_arc();
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -908,6 +925,7 @@ mod tests {
         let pipeline = Pipeline::default().into_arc();
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -968,6 +986,7 @@ mod tests {
         let fs = FileSystem::local(config.clone()).into_arc();
         let package_manager = PackageManager::new(config.clone()).into_arc();
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name: "main".to_string(),
             logger: Logger::mock().into_arc(),
             config,
@@ -1028,6 +1047,7 @@ mod tests {
         let pipeline = pipeline.into_arc();
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -1136,6 +1156,7 @@ mod tests {
         let job = pipeline.jobs.get(&job_name).unwrap().clone();
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -1345,6 +1366,7 @@ mod tests {
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             run_ctx,
             pipeline: pipeline.into_arc(),
@@ -1420,6 +1442,7 @@ mod tests {
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -1488,6 +1511,7 @@ mod tests {
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -1569,6 +1593,7 @@ mod tests {
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -1646,6 +1671,7 @@ mod tests {
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -1723,6 +1749,7 @@ mod tests {
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -1805,6 +1832,7 @@ steps:
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -1858,6 +1886,7 @@ steps:
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -1920,6 +1949,7 @@ steps:
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -1991,6 +2021,7 @@ steps:
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -2059,6 +2090,7 @@ steps:
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,
@@ -2270,6 +2302,7 @@ steps:
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name: job_name.to_string(),
             logger,
             config,
@@ -2442,6 +2475,7 @@ steps:
         );
 
         let options = JobRunnerOptions {
+            activity: RunActivity::mock(),
             job_name,
             logger,
             config,

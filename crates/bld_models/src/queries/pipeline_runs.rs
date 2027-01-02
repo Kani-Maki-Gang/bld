@@ -14,6 +14,7 @@ use crate::generated::pipeline_runs::{self, Entity as PipelineRunsEntity};
 pub const PR_STATE_INITIAL: &str = "initial";
 pub const PR_STATE_QUEUED: &str = "queued";
 pub const PR_STATE_RUNNING: &str = "running";
+pub const PR_STATE_WAITING: &str = "waiting";
 pub const PR_STATE_FINISHED: &str = "finished";
 pub const PR_STATE_FAULTED: &str = "faulted";
 
@@ -125,7 +126,8 @@ fn find_with_filters(
     let mut find = PipelineRunsEntity::find();
 
     if let Some(flt_state) = flt_state {
-        find = find.filter(pipeline_runs::Column::State.eq(flt_state));
+        // more than one states can be given as a comma separated list
+        find = find.filter(pipeline_runs::Column::State.is_in(flt_state.split(',')));
     }
 
     if let Some(flt_name) = flt_name {
@@ -257,6 +259,7 @@ pub async fn count_started_since<C: ConnectionTrait + TransactionTrait>(
         .filter(pipeline_runs::Column::DateCreated.gte(since))
         .filter(pipeline_runs::Column::State.is_in([
             PR_STATE_RUNNING,
+            PR_STATE_WAITING,
             PR_STATE_FINISHED,
             PR_STATE_FAULTED,
         ]));
@@ -463,7 +466,7 @@ pub async fn runs_per_month(conn: &DatabaseConnection) -> Result<Vec<PipelineRun
                 from
                     pipeline_runs as p
                 where
-                    p.state in ('running', 'finished', 'faulted')
+                    p.state in ('running', 'waiting', 'finished', 'faulted')
                 group by
                     month
                 order by
@@ -490,7 +493,7 @@ pub async fn runs_per_month(conn: &DatabaseConnection) -> Result<Vec<PipelineRun
                 from
                     pipeline_runs as p
                 where
-                    p.state in ('running', 'finished', 'faulted')
+                    p.state in ('running', 'waiting', 'finished', 'faulted')
                 group by
                     month
                 order by
@@ -539,7 +542,7 @@ pub async fn runs_per_month(conn: &DatabaseConnection) -> Result<Vec<PipelineRun
                 from
                     pipeline_runs as p
                 where
-                    p.state in ('running', 'finished', 'faulted')
+                    p.state in ('running', 'waiting', 'finished', 'faulted')
                 group by
                     month
                 order by
@@ -655,6 +658,28 @@ pub async fn update_state<C: ConnectionTrait + TransactionTrait>(
     select_by_id(conn, id).await
 }
 
+pub async fn update_queued_to_faulted<C: ConnectionTrait + TransactionTrait>(
+    conn: &C,
+) -> Result<()> {
+    debug!("updating all queued pipeline runs to faulted");
+    let current_date = Utc::now().naive_utc();
+    PipelineRunsEntity::update_many()
+        .col_expr(pipeline_runs::Column::State, Expr::value(PR_STATE_FAULTED))
+        .col_expr(
+            pipeline_runs::Column::DateUpdated,
+            Expr::value(current_date),
+        )
+        .col_expr(pipeline_runs::Column::EndDate, Expr::value(current_date))
+        .filter(pipeline_runs::Column::State.eq(PR_STATE_QUEUED))
+        .exec(conn)
+        .await
+        .map(|_| debug!("updated queued pipeline runs successfully"))
+        .map_err(|e| {
+            error!("could not update the queued pipeline runs due to: {e}");
+            anyhow!(e)
+        })
+}
+
 pub async fn update_start_date<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     id: &str,
@@ -673,4 +698,31 @@ pub async fn update_start_date<C: ConnectionTrait + TransactionTrait>(
             debug!("couldn't update pipeline run's start date due to {e}");
             anyhow!(e)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm::QueryTrait;
+
+    fn state_filter_sql(state: &str) -> String {
+        find_with_filters(&Some(state.to_string()), &None, &None)
+            .build(DatabaseBackend::Sqlite)
+            .to_string()
+    }
+
+    #[test]
+    fn find_with_filters_accepts_one_state() {
+        let sql = state_filter_sql("running");
+        assert!(sql.contains(r#""state" IN ('running')"#), "{sql}");
+    }
+
+    #[test]
+    fn find_with_filters_accepts_many_states() {
+        let sql = state_filter_sql("running,waiting");
+        assert!(
+            sql.contains(r#""state" IN ('running', 'waiting')"#),
+            "{sql}"
+        );
+    }
 }

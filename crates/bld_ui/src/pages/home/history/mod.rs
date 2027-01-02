@@ -16,10 +16,11 @@ use table::{HistoryHead, HistoryRows};
 
 const PAGE_SIZE: u64 = 25;
 
-const FILTERS: [(&str, Option<&str>); 5] = [
+const FILTERS: [(&str, Option<&str>); 6] = [
     ("All", None),
     ("Faulted", Some("faulted")),
     ("Running", Some("running")),
+    ("Waiting", Some("waiting")),
     ("Queued", Some("queued")),
     ("Success", Some("finished")),
 ];

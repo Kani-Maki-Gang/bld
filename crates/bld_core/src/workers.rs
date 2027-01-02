@@ -60,6 +60,10 @@ impl Worker {
         self.try_wait().is_ok()
     }
 
+    pub fn has_exited(&mut self) -> bool {
+        matches!(self.try_wait(), Ok(Some(_)))
+    }
+
     pub async fn cleanup(&mut self) -> Result<ExitStatus> {
         let child = self
             .child

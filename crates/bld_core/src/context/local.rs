@@ -90,7 +90,7 @@ impl LocalContextBackend {
     async fn cleanup_remote_run(&self, run: &RemoteRun) -> Result<()> {
         let server = self.config.server(&run.server)?;
         let auth_path = self.config.auth_full_path(&server.name);
-        let url = format!("{}/stop", server.base_url_http());
+        let url = format!("{}/v1/stop", server.base_url_http());
 
         let _: String = Request::post(&url)
             .auth(&auth_path)
