@@ -12,14 +12,14 @@ use bld_core::{
     regex::RegexCache,
     signals::UnixSignalsBackend,
 };
-use bld_models::dtos::WorkerMessages;
+use bld_models::dtos::{SupervisorMessages, WorkerMessages};
 use bld_pkg::PackageManager;
 use bld_utils::sync::IntoArc;
 use chrono::Utc;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::{Receiver, Sender};
 use tracing::debug;
 use uuid::Uuid;
 
@@ -33,7 +33,7 @@ use crate::{
         v3::RunnerFile,
         versioned::{VersionedFile, VersionedFileLoader},
     },
-    runner::{self, v3::FileRunner, versioned::VersionedRunner},
+    runner::{self, activity::RunActivity, v3::FileRunner, versioned::VersionedRunner},
     token_context,
 };
 
@@ -47,6 +47,8 @@ pub struct RunnerBuilder<'a> {
     fs: Arc<FileSystem>,
     file: Option<&'a str>,
     ipc: Arc<Option<Sender<WorkerMessages>>>,
+    supervisor_replies: Option<Receiver<SupervisorMessages>>,
+    activity: Option<Arc<RunActivity>>,
     env: Option<Arc<HashMap<String, String>>>,
     inputs: Option<Arc<HashMap<String, String>>>,
     context: Option<Arc<Context>>,
@@ -70,6 +72,8 @@ impl Default for RunnerBuilder<'_> {
             fs: FileSystem::default().into_arc(),
             file: None,
             ipc: None.into_arc(),
+            supervisor_replies: None,
+            activity: None,
             env: None,
             inputs: None,
             context: None,
@@ -126,6 +130,17 @@ impl<'a> RunnerBuilder<'a> {
 
     pub fn ipc(mut self, sender: Arc<Option<Sender<WorkerMessages>>>) -> Self {
         self.ipc = sender;
+        self
+    }
+
+    pub fn supervisor_replies(mut self, replies: Receiver<SupervisorMessages>) -> Self {
+        self.supervisor_replies = Some(replies);
+        self
+    }
+
+    /// The activity of the run that a child file belongs to.
+    pub(crate) fn activity(mut self, activity: Arc<RunActivity>) -> Self {
+        self.activity = Some(activity);
         self
     }
 
@@ -221,6 +236,16 @@ impl<'a> RunnerBuilder<'a> {
             })
             .ok_or_else(|| anyhow!("no artifacts or artifacts store was provided"))?;
 
+        let activity = self.activity.unwrap_or_else(|| {
+            RunActivity::new(
+                &self.run_id,
+                context.clone(),
+                self.ipc.clone(),
+                self.supervisor_replies,
+            )
+            .into_arc()
+        });
+
         let runner = match metadata.file {
             VersionedFile::Version1(pipeline) => {
                 let options = match pipeline.runs_on.as_str() {
@@ -255,6 +280,7 @@ impl<'a> RunnerBuilder<'a> {
                     fs: self.fs,
                     pipeline,
                     ipc: self.ipc,
+                    activity,
                     env,
                     vars: inputs,
                     context,
@@ -291,6 +317,7 @@ impl<'a> RunnerBuilder<'a> {
                     fs: self.fs,
                     pipeline: pipeline.into_arc(),
                     ipc: self.ipc,
+                    activity,
                     env,
                     context,
                     platform: None,
@@ -335,6 +362,7 @@ impl<'a> RunnerBuilder<'a> {
                     package_manager,
                     artifacts,
                     ipc: self.ipc,
+                    activity,
                     is_child: self.is_child,
                     has_faulted: false,
                 });
@@ -376,6 +404,7 @@ impl<'a> RunnerBuilder<'a> {
                     self.regex_cache,
                     package_manager,
                     self.working_dir,
+                    activity,
                 ));
                 VersionedRunner::V3(FileRunner::Action(runner))
             }

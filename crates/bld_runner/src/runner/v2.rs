@@ -31,6 +31,7 @@ use crate::{
     external::v2::External,
     pipeline::v2::Pipeline,
     registry::v2::Registry,
+    runner::activity::{RunActivity, SpawnedJobs},
     runs_on::v2::RunsOn,
     step::v2::{BuildStep, BuildStepExec},
 };
@@ -49,6 +50,7 @@ struct Job {
     pub platform: Option<Arc<Platform>>,
     pub package_manager: Arc<PackageManager>,
     pub artifacts: Arc<Artifacts>,
+    pub activity: Arc<RunActivity>,
 }
 
 impl Job {
@@ -184,6 +186,7 @@ impl Job {
             .platform(platform.clone())
             .package_manager(self.package_manager.clone())
             .artifacts(self.artifacts.clone())
+            .activity(self.activity.clone())
             .is_child(true)
             .build()
             .await?;
@@ -198,25 +201,28 @@ impl Job {
         let variables = details.variables.clone();
         let environment = details.environment.clone();
 
-        debug!("establishing web socket connection with server {}", server);
+        // The connection is opened as part of the wait, since an idle one isn't read and would
+        // be closed by the server if the supervisor takes long to reply.
+        let run = async {
+            debug!("establishing web socket connection with server {}", server);
+            let client = ExecClient::connect(
+                self.config.clone(),
+                server.to_owned(),
+                self.logger.clone(),
+                self.context.clone(),
+            )
+            .await?;
 
-        let client = ExecClient::connect(
-            self.config.clone(),
-            server.to_owned(),
-            self.logger.clone(),
-            self.context.clone(),
-        )
-        .await?;
-
-        debug!("sending message for pipeline execution over the web socket");
-
-        client
-            .run(ExecClientMessage::EnqueueRun {
-                name: details.pipeline.to_owned(),
-                env: Some(environment),
-                inputs: Some(variables),
-            })
-            .await
+            debug!("sending message for pipeline execution over the web socket");
+            client
+                .run(ExecClientMessage::EnqueueRun {
+                    name: details.pipeline.to_owned(),
+                    env: Some(environment),
+                    inputs: Some(variables),
+                })
+                .await
+        };
+        self.activity.wait(run).await.map(|_| ())
     }
 
     async fn shell(&self, working_dir: &Option<String>, command: &str) -> Result<()> {
@@ -260,6 +266,7 @@ pub struct Runner {
     pub fs: Arc<FileSystem>,
     pub pipeline: Arc<Pipeline>,
     pub ipc: Arc<Option<Sender<WorkerMessages>>>,
+    pub activity: Arc<RunActivity>,
     pub env: Arc<HashMap<String, String>>,
     pub context: Arc<Context>,
     pub platform: Option<Arc<Platform>>,
@@ -469,10 +476,11 @@ impl Runner {
             platform: self.platform.clone(),
             package_manager: self.package_manager.clone(),
             artifacts: self.artifacts.clone(),
+            activity: self.activity.clone(),
         }
     }
 
-    async fn prepare_jobs(&self) -> Result<Vec<Option<RunningJob>>> {
+    async fn prepare_jobs(&self, spawned: &SpawnedJobs<'_>) -> Result<Vec<Option<RunningJob>>> {
         let mut jobs = Vec::new();
         for name in self.pipeline.jobs.keys() {
             self.logger
@@ -480,6 +488,7 @@ impl Runner {
                 .await?;
             let logger = Logger::in_memory().into_arc();
             let job = self.create_job(name, logger.clone());
+            spawned.started().await;
             let handle = spawn(job.run());
             jobs.push(Some(RunningJob::new(name, handle, logger)));
         }
@@ -499,9 +508,12 @@ impl Runner {
 
     async fn run_all_jobs(&self) -> Result<()> {
         let mut result = Ok(());
-        let mut running_jobs = self.prepare_jobs().await?;
+        let mut spawned = self.activity.spawn_jobs();
+        let mut running_jobs = self.prepare_jobs(&spawned).await?;
 
         while running_jobs.iter().any(|x| x.is_some()) {
+            spawned.release_finished().await;
+
             for job in running_jobs.iter_mut() {
                 let is_finished = job
                     .as_ref()
@@ -514,6 +526,7 @@ impl Runner {
                     };
 
                     let handle_result = running_job.handle.await.map_err(|e| anyhow!(e))?;
+                    spawned.finished();
 
                     let message = if handle_result.is_ok() {
                         format!("{:<15}: {}", "Completed job", running_job.name)
@@ -533,6 +546,8 @@ impl Runner {
 
             sleep(Duration::from_millis(200)).await;
         }
+
+        spawned.complete().await;
 
         result.map_err(|_| anyhow!("One or more jobs completed with errors"))
     }

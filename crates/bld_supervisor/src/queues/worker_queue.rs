@@ -9,9 +9,16 @@ use bld_models::{
 use bld_utils::sync::IntoArc;
 use bollard::{Docker, container::RemoveContainerOptions, errors::Error as BollardError};
 use sea_orm::DatabaseConnection;
-use std::{collections::VecDeque, sync::Arc};
-use tokio::sync::{mpsc, oneshot};
+use std::{sync::Arc, time::Duration};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::{MissedTickBehavior, interval},
+};
 use tracing::{debug, error, info};
+
+use super::worker_slots::{RemovedWorker, WorkerSlots};
+
+const EXITED_WORKERS_INTERVAL: Duration = Duration::from_secs(5);
 
 fn oneshot_send_err<T>(_: T) -> Error {
     anyhow!("oneshot receiver dropped")
@@ -19,6 +26,20 @@ fn oneshot_send_err<T>(_: T) -> Error {
 
 #[derive(Debug)]
 pub enum WorkerQueueMessage {
+    BeginWait {
+        pid: u32,
+        resp_tx: oneshot::Sender<bool>,
+    },
+    EndWait {
+        pid: u32,
+    },
+    Park {
+        pid: u32,
+    },
+    Resume {
+        pid: u32,
+        resp_tx: oneshot::Sender<()>,
+    },
     Enqueue {
         worker: Box<Worker>,
         resp_tx: oneshot::Sender<Result<()>>,
@@ -39,11 +60,10 @@ pub enum WorkerQueueMessage {
 
 /// The WorkerQueueReceiver is initialized with a capacity of active workers.
 /// If there are more workers than the specified capacity, the queue manager
-/// will add them to a backlog based on when they were enqueued.
+/// will add them to a backlog based on when they were enqueued. Workers that
+/// only wait for remote runs are put aside and don't count towards the capacity.
 struct WorkerQueueReceiver {
-    capacity: usize,
-    active: Vec<Worker>,
-    backlog: VecDeque<Worker>,
+    slots: WorkerSlots<Worker>,
     conn: Data<DatabaseConnection>,
     docker: Arc<Docker>,
     rx: mpsc::Receiver<WorkerQueueMessage>,
@@ -56,6 +76,12 @@ impl WorkerQueueReceiver {
         conn: Data<DatabaseConnection>,
         rx: mpsc::Receiver<WorkerQueueMessage>,
     ) -> Result<Self> {
+        let max_waiting = config.local.supervisor.max_waiting.try_into()?;
+
+        // The backlog only exists in memory, so runs that were queued in a previous supervisor
+        // process will never start.
+        pipeline_runs::update_queued_to_faulted(conn.as_ref()).await?;
+
         let docker = docker(config.as_ref(), None)?.into_arc();
         let docker_clone = docker.clone();
         let conn_clone = conn.clone();
@@ -67,9 +93,7 @@ impl WorkerQueueReceiver {
         });
 
         Ok(Self {
-            capacity,
-            active: Vec::with_capacity(capacity),
-            backlog: VecDeque::new(),
+            slots: WorkerSlots::new(capacity, max_waiting),
             conn,
             docker,
             rx,
@@ -77,8 +101,31 @@ impl WorkerQueueReceiver {
     }
 
     pub async fn receive(mut self) -> Result<()> {
-        while let Some(msg) = self.rx.recv().await {
+        let mut exited_interval = interval(EXITED_WORKERS_INTERVAL);
+        exited_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+        loop {
+            let msg = tokio::select! {
+                msg = self.rx.recv() => match msg {
+                    Some(msg) => msg,
+                    None => break,
+                },
+                _ = exited_interval.tick() => {
+                    self.remove_exited().await;
+                    continue;
+                }
+            };
             match msg {
+                WorkerQueueMessage::BeginWait { pid, resp_tx } => {
+                    let _ = resp_tx.send(self.slots.begin_wait(pid));
+                }
+                WorkerQueueMessage::EndWait { pid } => self.slots.end_wait(pid),
+                WorkerQueueMessage::Park { pid } => {
+                    debug!("worker with pid: {pid} is waiting, releasing its slot");
+                    self.slots.park(pid);
+                    self.fill_slots().await;
+                }
+                WorkerQueueMessage::Resume { pid, resp_tx } => self.slots.resume(pid, resp_tx),
                 WorkerQueueMessage::Enqueue { worker, resp_tx } => {
                     let result = self.enqueue(worker).await;
                     resp_tx.send(result).map_err(oneshot_send_err)?;
@@ -92,7 +139,7 @@ impl WorkerQueueReceiver {
                     resp_tx.send(result).map_err(oneshot_send_err)?;
                 }
                 WorkerQueueMessage::Contains { pid, resp_tx } => {
-                    let result = self.contains(pid);
+                    let result = self.slots.contains(pid);
                     resp_tx.send(result).map_err(oneshot_send_err)?;
                 }
             }
@@ -105,23 +152,45 @@ impl WorkerQueueReceiver {
             error!("{e}");
             e
         })?;
-        self.active.push(worker);
+        self.slots.activate(worker);
         Ok(())
+    }
+
+    /// Spawns a worker, or sets its run as faulted if that isn't possible, since anything that
+    /// waits for the run would otherwise never find out that it won't start.
+    async fn activate_or_fault(&mut self, worker: Worker) -> Result<()> {
+        let run_id = worker.get_run_id().to_owned();
+        let result = self.activate(worker);
+        if result.is_err() {
+            self.set_faulted(&run_id).await;
+        }
+        result
+    }
+
+    async fn set_faulted(&self, run_id: &str) {
+        let _ = pipeline_runs::update_state(self.conn.as_ref(), run_id, PR_STATE_FAULTED)
+            .await
+            .inspect_err(|e| error!("could not set run {run_id} as faulted, {e}"));
     }
 
     async fn add_backlog(&mut self, worker: Box<Worker>) -> Result<()> {
         pipeline_runs::update_state(self.conn.as_ref(), worker.get_run_id(), PR_STATE_QUEUED)
             .await?;
-        self.backlog.push_back(*worker);
+        self.slots.queue(*worker);
         Ok(())
     }
 
-    fn after_removal(&mut self) -> Result<()> {
-        for _ in 0..(self.capacity - self.active.len()) {
-            if let Some(worker) = self.backlog.pop_front() {
-                self.activate(worker)?;
-            }
+    /// Hands out the free slots, first to the workers that want to resume and then to the
+    /// ones in the backlog.
+    async fn fill_slots(&mut self) {
+        self.slots.grant_resuming();
+        while let Some(worker) = self.slots.next_queued() {
+            let _ = self.activate_or_fault(worker).await;
         }
+    }
+
+    async fn after_removal(&mut self) {
+        self.fill_slots().await;
 
         let docker = self.docker.clone();
         let conn = self.conn.clone();
@@ -130,90 +199,63 @@ impl WorkerQueueReceiver {
                 error!("error while cleaning up containers, {e}");
             }
         });
-
-        Ok(())
     }
 
     /// Used to spawn the child process of the worker and add it to the active workers vector.
     async fn enqueue(&mut self, item: Box<Worker>) -> Result<()> {
-        if self.active.len() < self.capacity {
-            self.activate(*item)?;
+        if self.slots.has_free_slot() {
+            self.activate_or_fault(*item).await
         } else {
-            self.add_backlog(item).await?;
+            self.add_backlog(item).await
         }
-        Ok(())
     }
 
     /// This method will check for a worker that have finished executing and will remove them from
     /// the active workers collection. It will pop the appropriate amount of workers from the
     /// backlog vector, spawn them and add them as active.
     async fn dequeue(&mut self, pid: u32) -> Result<()> {
-        let mut cleanup = vec![];
-        let mut i = 0;
-
-        while i < self.active.len() {
-            if self.active[i]
-                .get_pid()
-                .as_ref()
-                .map(|wpid| pid == *wpid)
-                .unwrap_or(false)
-            {
-                let worker = self.active.remove(i);
-                cleanup.push(worker);
-            } else {
-                i += 1;
-            }
+        if let Some(mut worker) = self.slots.remove_by_pid(pid)
+            && let Err(e) = try_cleanup_process(self.conn.clone(), &mut worker).await
+        {
+            error!("error while cleaning up worker process, {e}");
         }
 
-        for entry in cleanup.iter_mut() {
-            if let Err(e) = try_cleanup_process(self.conn.clone(), entry).await {
+        self.after_removal().await;
+        Ok(())
+    }
+
+    /// Workers are normally removed when their connection closes, but one that exits before it
+    /// has identified itself would hold its slot forever.
+    async fn remove_exited(&mut self) {
+        let exited = self.slots.remove_exited();
+        if exited.is_empty() {
+            return;
+        }
+        for mut worker in exited {
+            debug!("removing exited worker of run {}", worker.get_run_id());
+            if let Err(e) = try_cleanup_process(self.conn.clone(), &mut worker).await {
                 error!("error while cleaning up worker process, {e}");
             }
         }
-
-        self.after_removal()?;
-        Ok(())
+        self.after_removal().await;
     }
 
     async fn stop(&mut self, run_id: String) -> Result<()> {
-        let mut found_in_active = false;
-        let mut stopped = vec![];
-        let mut i = 0;
-
-        while i < self.active.len() {
-            if self.active[i].has_run_id(&run_id) {
-                let worker = self.active.remove(i);
-                found_in_active = true;
-                stopped.push(worker);
-            } else {
-                i += 1;
+        match self.slots.remove_by_run_id(&run_id) {
+            Some(RemovedWorker::Spawned(mut worker)) => {
+                if let Err(e) = worker.stop().await {
+                    error!("error while stopping worker process: {e}");
+                }
+                if let Err(e) = try_cleanup_process(self.conn.clone(), &mut worker).await {
+                    error!("error while cleaning up worker process, {e}");
+                }
+                self.after_removal().await;
             }
-        }
-
-        for entry in stopped.iter_mut() {
-            if let Err(e) = entry.stop().await {
-                error!("error while stopping worker process: {e}");
-            }
-            if let Err(e) = try_cleanup_process(self.conn.clone(), entry).await {
-                error!("error while cleaning up worker process, {e}");
-            }
-        }
-
-        if found_in_active {
-            self.after_removal()?;
-        } else {
-            self.backlog.retain(|w| !w.has_run_id(&run_id));
+            Some(RemovedWorker::Queued(_)) => self.set_faulted(&run_id).await,
+            None => {}
         }
 
         Ok(())
-    }
-
-    fn contains(&mut self, pid: u32) -> bool {
-        self.active
-            .iter()
-            .find(|w| w.has_pid(pid))
-            .or_else(|| self.backlog.iter().find(|w| w.has_pid(pid)))
-            .is_some()
     }
 }
 
@@ -254,6 +296,34 @@ impl WorkerQueueSender {
         self.tx.send(message).await.map_err(|e| anyhow!(e))?;
 
         resp_rx.await?
+    }
+
+    /// Returns false when too many workers are already waiting for remote runs.
+    pub async fn begin_wait(&self, pid: u32) -> Result<bool> {
+        let (resp_tx, resp_rx) = oneshot::channel();
+        self.send(WorkerQueueMessage::BeginWait { pid, resp_tx })
+            .await?;
+        resp_rx.await.map_err(|e| anyhow!(e))
+    }
+
+    pub async fn end_wait(&self, pid: u32) -> Result<()> {
+        self.send(WorkerQueueMessage::EndWait { pid }).await
+    }
+
+    pub async fn park(&self, pid: u32) -> Result<()> {
+        self.send(WorkerQueueMessage::Park { pid }).await
+    }
+
+    /// Completes once the worker has a slot again.
+    pub async fn resume(&self, pid: u32) -> Result<()> {
+        let (resp_tx, resp_rx) = oneshot::channel();
+        self.send(WorkerQueueMessage::Resume { pid, resp_tx })
+            .await?;
+        resp_rx.await.map_err(|e| anyhow!(e))
+    }
+
+    async fn send(&self, message: WorkerQueueMessage) -> Result<()> {
+        self.tx.send(message).await.map_err(|e| anyhow!(e))
     }
 
     pub async fn contains(&self, pid: u32) -> Result<bool> {

@@ -24,7 +24,7 @@ use tracing::debug;
 use crate::{
     external::v1::External,
     pipeline::v1::Pipeline,
-    runner::builder::RunnerBuilder,
+    runner::{activity::RunActivity, builder::RunnerBuilder},
     step::v1::{BuildStep, BuildStepExec},
 };
 
@@ -39,6 +39,7 @@ pub struct Runner {
     pub fs: Arc<FileSystem>,
     pub pipeline: Pipeline,
     pub ipc: Arc<Option<Sender<WorkerMessages>>>,
+    pub activity: Arc<RunActivity>,
     pub env: Arc<HashMap<String, String>>,
     pub vars: Arc<HashMap<String, String>>,
     pub context: Arc<Context>,
@@ -269,6 +270,7 @@ impl Runner {
             .platform(self.platform.clone())
             .package_manager(self.package_manager.clone())
             .artifacts(self.artifacts.clone())
+            .activity(self.activity.clone())
             .is_child(true)
             .build()
             .await?;
@@ -292,25 +294,28 @@ impl Runner {
             .map(|(key, value)| (key.to_owned(), self.apply_context(value)))
             .collect();
 
-        debug!("establishing web socket connection with server {}", server);
+        // The connection is opened as part of the wait, since an idle one isn't read and would
+        // be closed by the server if the supervisor takes long to reply.
+        let run = async {
+            debug!("establishing web socket connection with server {}", server);
+            let client = ExecClient::connect(
+                self.config.clone(),
+                server.to_owned(),
+                self.logger.clone(),
+                self.context.clone(),
+            )
+            .await?;
 
-        let client = ExecClient::connect(
-            self.config.clone(),
-            server.to_owned(),
-            self.logger.clone(),
-            self.context.clone(),
-        )
-        .await?;
-
-        debug!("sending message for pipeline execution over the web socket");
-
-        client
-            .run(ExecClientMessage::EnqueueRun {
-                name: details.pipeline.to_owned(),
-                env: Some(environment),
-                inputs: Some(variables),
-            })
-            .await
+            debug!("sending message for pipeline execution over the web socket");
+            client
+                .run(ExecClientMessage::EnqueueRun {
+                    name: details.pipeline.to_owned(),
+                    env: Some(environment),
+                    inputs: Some(variables),
+                })
+                .await
+        };
+        self.activity.wait(run).await.map(|_| ())
     }
 
     async fn shell(&self, step: &BuildStep, command: &str) -> Result<()> {

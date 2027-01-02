@@ -4,6 +4,7 @@ use std::{
     fmt::{Display, Formatter},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use actix_codec::Framed;
@@ -27,7 +28,10 @@ use bld_utils::{
 use futures_util::{SinkExt as _, StreamExt as _};
 use rustls::ClientConfig;
 use serde::{Serialize, de::DeserializeOwned};
+use tokio::time::timeout;
 use tracing::{debug, error};
+
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 struct RequestError {
@@ -268,6 +272,22 @@ impl WebSock {
             .send(Message::Binary(message.into()))
             .await?;
         Ok(())
+    }
+
+    /// Closes the connection and waits for the other side to do the same. Dropping a connection
+    /// with unread messages resets it, which can discard messages that were already sent.
+    pub async fn close(mut self) -> Result<()> {
+        self.connection.send(Message::Close(None)).await?;
+        let drain = async {
+            while let Some(Ok(frame)) = self.connection.next().await {
+                if let Frame::Close(_) = frame {
+                    break;
+                }
+            }
+        };
+        timeout(CLOSE_TIMEOUT, drain)
+            .await
+            .map_err(|_| anyhow!("timed out while closing the ws connection"))
     }
 
     pub async fn next(&mut self) -> Result<Frame> {

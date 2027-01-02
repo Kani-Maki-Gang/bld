@@ -14,6 +14,12 @@ pub struct BldLocalSupervisorConfig {
 
     #[serde(default = "BldLocalSupervisorConfig::default_workers")]
     pub workers: i64,
+
+    /// The maximum number of runs that can have jobs waiting for remote runs at the same time.
+    /// A run counts as soon as one of its jobs waits, even if its other jobs are running and it
+    /// still uses a worker slot.
+    #[serde(default = "BldLocalSupervisorConfig::default_max_waiting")]
+    pub max_waiting: i64,
 }
 
 impl BldLocalSupervisorConfig {
@@ -27,6 +33,10 @@ impl BldLocalSupervisorConfig {
 
     fn default_workers() -> i64 {
         definitions::LOCAL_SUPERVISOR_WORKERS
+    }
+
+    fn default_max_waiting() -> i64 {
+        definitions::LOCAL_SUPERVISOR_MAX_WAITING
     }
 
     fn http_protocol(&self) -> String {
@@ -61,6 +71,7 @@ impl Default for BldLocalSupervisorConfig {
             port: Self::default_port(),
             tls: None,
             workers: Self::default_workers(),
+            max_waiting: Self::default_max_waiting(),
         }
     }
 }

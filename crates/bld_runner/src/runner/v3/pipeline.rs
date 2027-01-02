@@ -25,9 +25,12 @@ use crate::{
         exec::{CommonExprExecutor, eval_all_expressions},
     },
     pipeline::v3::Pipeline,
-    runner::v3::{
-        job::JobRunnerOptions,
-        state::{JobState, RootState, State},
+    runner::{
+        activity::{RunActivity, SpawnedJobs},
+        v3::{
+            job::JobRunnerOptions,
+            state::{JobState, RootState, State},
+        },
     },
 };
 
@@ -50,6 +53,7 @@ pub struct PipelineRunner {
     pub package_manager: Arc<PackageManager>,
     pub artifacts: Arc<Artifacts>,
     pub ipc: Arc<Option<Sender<WorkerMessages>>>,
+    pub activity: Arc<RunActivity>,
     pub is_child: bool,
     pub has_faulted: bool,
 }
@@ -142,6 +146,7 @@ impl PipelineRunner {
             expr_rctx: self.expr_rctx.clone(),
             package_manager: self.package_manager.clone(),
             artifacts: self.artifacts.clone(),
+            activity: self.activity.clone(),
             state,
         };
         JobRunner::new(options).await
@@ -195,6 +200,7 @@ impl PipelineRunner {
         concluded: &mut HashMap<String, State>,
         outputs: &HashMap<String, HashMap<String, String>>,
         errors: &mut Vec<String>,
+        spawned: &SpawnedJobs<'_>,
     ) -> Result<()> {
         while let Some(idx) = pending
             .iter()
@@ -233,7 +239,10 @@ impl PipelineRunner {
             // A job that fails to start is concluded as failed, the same as a job that fails
             // while running, so that the jobs that are already running are not abandoned.
             match self.start_job(&node.name, &job_outputs).await {
-                Ok(job) => running.push(job),
+                Ok(job) => {
+                    spawned.started().await;
+                    running.push(job);
+                }
                 Err(e) => {
                     concluded.insert(
                         node.name.clone(),
@@ -257,10 +266,12 @@ impl PipelineRunner {
         concluded: &mut HashMap<String, State>,
         outputs: &mut HashMap<String, HashMap<String, String>>,
         errors: &mut Vec<String>,
+        spawned: &mut SpawnedJobs<'_>,
     ) -> Result<()> {
         while let Some(idx) = running.iter().position(|x| x.handle.is_finished()) {
             let running_job = running.remove(idx);
             let handle_result = running_job.handle.await.map_err(|e| anyhow!(e))?;
+            spawned.finished();
 
             let message = match &handle_result {
                 Ok(runner) => {
@@ -302,6 +313,7 @@ impl PipelineRunner {
         let mut concluded: HashMap<String, State> = HashMap::new();
         let mut outputs: HashMap<String, HashMap<String, String>> = HashMap::new();
         let mut errors: Vec<String> = Vec::new();
+        let mut spawned = self.activity.spawn_jobs();
 
         loop {
             self.start_ready_jobs(
@@ -310,17 +322,27 @@ impl PipelineRunner {
                 &mut concluded,
                 &outputs,
                 &mut errors,
+                &spawned,
             )
             .await?;
 
             if running.is_empty() {
+                spawned.complete().await;
                 break;
             }
 
+            spawned.release_finished().await;
+
             sleep(Duration::from_millis(200)).await;
 
-            self.collect_finished_jobs(&mut running, &mut concluded, &mut outputs, &mut errors)
-                .await?;
+            self.collect_finished_jobs(
+                &mut running,
+                &mut concluded,
+                &mut outputs,
+                &mut errors,
+                &mut spawned,
+            )
+            .await?;
         }
 
         if !pending.is_empty() {
@@ -436,6 +458,7 @@ mod tests {
     use bld_core::{
         artifacts::Artifacts, context::Context, fs::FileSystem, logger::Logger, regex::RegexCache,
     };
+    use bld_models::dtos::{SupervisorMessages, WorkerMessages};
     use bld_pkg::PackageManager;
     use bld_utils::sync::IntoArc;
     use regex::Regex;
@@ -447,6 +470,7 @@ mod tests {
         job::v3::{Job, Needs},
         outputs::v3::Output,
         pipeline::v3::Pipeline,
+        runner::activity::RunActivity,
         runner::v3::test_utils::TempDir,
         step::v3::{ShellCommand, Step},
     };
@@ -473,6 +497,7 @@ mod tests {
             package_manager: PackageManager::new(config.clone()).into_arc(),
             artifacts: Artifacts::mock().into_arc(),
             ipc: None.into_arc(),
+            activity: RunActivity::mock(),
             is_child: true,
             has_faulted: false,
             config,
@@ -1030,5 +1055,53 @@ steps:
         let runner = runner_with_name("Build ${{ matrix.os }}", vec![]);
 
         assert!(runner.info().await.is_err());
+    }
+
+    /// The waiting work stands for a remote call of one of the jobs, so the run should keep its
+    /// slot for as long as any of the other jobs are running.
+    #[actix_web::test]
+    async fn run_is_parked_only_after_the_running_jobs_finish() {
+        let dir = TempDir::new("run_is_parked_after_jobs_finish");
+        let logger = Logger::in_memory().into_arc();
+        let mut runner = with_root_dir(
+            create_runner(
+                vec![
+                    ("first", machine_job(None, vec![("s", "sleep 1")])),
+                    ("second", machine_job(None, vec![("s", "sleep 1")])),
+                ],
+                logger,
+            ),
+            &dir,
+        );
+        let (ipc_tx, mut ipc_rx) = tokio::sync::mpsc::channel(16);
+        let (reply_tx, replies) = tokio::sync::mpsc::channel(16);
+        runner.activity = RunActivity::new(
+            "run",
+            runner.run_ctx.clone(),
+            Some(ipc_tx).into_arc(),
+            Some(replies),
+        )
+        .into_arc();
+        let activity = runner.activity.clone();
+
+        let jobs = actix_web::rt::spawn(async move { runner.run_all_jobs().await });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        reply_tx
+            .send(SupervisorMessages::WaitAccepted)
+            .await
+            .unwrap();
+        let waiting = actix_web::rt::spawn(async move {
+            activity
+                .wait(std::future::pending::<anyhow::Result<()>>())
+                .await
+        });
+
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(matches!(ipc_rx.try_recv(), Ok(WorkerMessages::BeginWait)));
+        assert!(ipc_rx.try_recv().is_err());
+
+        jobs.await.unwrap().unwrap();
+        assert!(matches!(ipc_rx.try_recv(), Ok(WorkerMessages::Park)));
+        waiting.abort();
     }
 }

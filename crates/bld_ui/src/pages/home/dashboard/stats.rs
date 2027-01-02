@@ -36,7 +36,7 @@ fn RunningNow(#[prop(into)] runs: Vec<HistoryEntry>) -> impl IntoView {
         .unwrap_or_else(|| "starting".to_string());
     let more = runs.len().saturating_sub(1);
     let note = if more > 0 {
-        format!("{elapsed} · {more} more running")
+        format!("{elapsed} · {more} more in progress")
     } else {
         elapsed
     };
@@ -65,7 +65,7 @@ pub fn DashboardStats(#[prop(into)] refresh: Signal<()>) -> impl IntoView {
         move || refresh.get(),
         |_| async move {
             let params = HistQueryParams {
-                state: Some("running".to_string()),
+                state: Some("running,waiting".to_string()),
                 limit: 10,
                 ..Default::default()
             };
@@ -104,10 +104,10 @@ pub fn DashboardStats(#[prop(into)] refresh: Signal<()>) -> impl IntoView {
         let value = if queued == 0 {
             "Empty".to_string()
         } else {
-            format!("{queued} waiting")
+            format!("{queued} queued")
         };
         let note = if queued == 0 {
-            format!("Nothing waiting. {idle} of {total} workers idle.")
+            format!("Nothing queued. {idle} of {total} workers idle.")
         } else {
             format!("{idle} of {total} workers idle.")
         };
