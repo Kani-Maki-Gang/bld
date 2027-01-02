@@ -379,7 +379,12 @@ mod tests {
         assert!(State::Completed.unblocks_dependents());
         assert!(!State::Default.unblocks_dependents());
         assert!(!State::Running.unblocks_dependents());
-        assert!(!State::Skipped.unblocks_dependents());
+        assert!(
+            !State::Skipped {
+                reason: "test".to_string()
+            }
+            .unblocks_dependents()
+        );
         assert!(
             !State::Failed {
                 error: "error".to_string()

@@ -447,6 +447,10 @@ impl<'a, V: Validate<'a> + for<'x> EvalObject<'x>> ValidatorContext<'a> for Comm
         parser::object_refs(&self.expr_regex, value, "matrix")
     }
 
+    fn step_output_refs(&self, value: &str) -> Vec<String> {
+        parser::step_output_refs(&self.expr_regex, value)
+    }
+
     fn job_output_refs(&self, value: &str) -> Vec<String> {
         let mut result = Vec::new();
         for entry in self.expr_regex.find_iter(value) {
@@ -524,6 +528,7 @@ impl<'a, V: Validate<'a> + for<'x> EvalObject<'x>> ValidatorContext<'a> for Comm
                     self.eval_condition_expression(condition, &START_OF_RUN_WCTX)
                 }
                 ExprScope::Runtime => {
+                    self.validate_job_output_refs(condition);
                     let Some(expr_wctx) = self.runtime_wctx() else {
                         return;
                     };

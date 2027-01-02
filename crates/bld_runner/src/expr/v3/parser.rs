@@ -49,10 +49,62 @@ pub fn object_refs(regex: &Regex, value: &str, root: &str) -> Vec<String> {
     result
 }
 
+fn collect_step_output_refs(pairs: Pairs<Rule>, result: &mut Vec<String>) {
+    for pair in pairs {
+        if pair.as_rule() == Rule::Object {
+            let object = pair.as_str().trim();
+            let parts: Vec<&str> = pair.into_inner().map(|x| x.as_str()).collect();
+            let path = match parts.as_slice() {
+                ["jobs", _, rest @ ..] => rest,
+                path => path,
+            };
+            if let ["steps", _, "outputs", ..] = path {
+                result.push(object.to_string());
+            }
+        } else {
+            collect_step_output_refs(pair.into_inner(), result);
+        }
+    }
+}
+
+/// The step outputs that the expressions of a value read, for example
+/// `steps.build.outputs.version`, or the same path under a job.
+pub fn step_output_refs(regex: &Regex, value: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    for entry in regex.find_iter(value) {
+        let Ok(pairs) = ExprParser::parse(Rule::Full, entry.as_str()) else {
+            continue;
+        };
+        collect_step_output_refs(pairs, &mut result);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ExprParser, Rule};
+    use super::{ExprParser, Rule, new_regex, step_output_refs};
     use pest::Parser;
+
+    #[test]
+    fn step_output_refs_only_returns_step_outputs() {
+        let regex = new_regex().unwrap();
+        let data = [
+            (
+                "${{ steps.build.outputs.ok == \"yes\" }}",
+                vec!["steps.build.outputs.ok"],
+            ),
+            (
+                "${{ true && jobs.main.steps.build.outputs.ok }}",
+                vec!["jobs.main.steps.build.outputs.ok"],
+            ),
+            ("${{ jobs.build.outputs.ok }}", vec![]),
+            ("${{ jobs.steps.outputs.ok }}", vec![]),
+            ("${{ steps.build.name == \"steps.a.outputs.b\" }}", vec![]),
+        ];
+        for (value, expected) in data {
+            assert_eq!(step_output_refs(&regex, value), expected, "{value}");
+        }
+    }
 
     #[test]
     fn parse_equals_operator_success() {

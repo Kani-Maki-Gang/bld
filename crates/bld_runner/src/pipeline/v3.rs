@@ -422,6 +422,10 @@ mod tests {
 
         fn validate_condition(&mut self, _condition: &'a str, _scope: ExprScope) {}
 
+        fn step_output_refs(&self, _value: &str) -> Vec<String> {
+            vec![]
+        }
+
         fn matrix_refs(&self, _value: &str) -> Vec<String> {
             vec![]
         }
@@ -1125,27 +1129,46 @@ mod tests {
         );
     }
 
+    fn job_with_output_condition(needs: Option<Needs>) -> Job {
+        Job {
+            condition: Some("${{ jobs.build.outputs.version == \"1.0\" }}".to_string()),
+            ..job_with_needs(needs)
+        }
+    }
+
+    /// A job's condition is evaluated once the jobs it needs are done, so it can read
+    /// their outputs.
     #[tokio::test]
-    pub async fn validate_rejects_job_output_ref_in_condition() {
+    pub async fn validate_accepts_job_output_ref_in_condition_when_job_in_needs() {
         let mut pipeline = Pipeline::default();
         pipeline
             .jobs
             .insert("build".to_string(), job_with_needs(None));
         pipeline.jobs.insert(
             "publish".to_string(),
-            Job {
-                needs: Some(Needs::Single("build".to_string())),
-                condition: Some("${{ jobs.build.outputs.version == \"1.0\" }}".to_string()),
-                ..job_with_needs(Some(Needs::Single("build".to_string())))
-            },
+            job_with_output_condition(Some(Needs::Single("build".to_string()))),
         );
 
+        let result = validate_pipeline(pipeline).await;
+        assert!(result.is_ok(), "unexpected error: {:?}", result.err());
+    }
+
+    #[tokio::test]
+    pub async fn validate_rejects_job_output_ref_in_condition_when_job_not_in_needs() {
+        let mut pipeline = Pipeline::default();
+        pipeline
+            .jobs
+            .insert("build".to_string(), job_with_needs(None));
+        pipeline
+            .jobs
+            .insert("publish".to_string(), job_with_output_condition(None));
+
         let Err(e) = validate_pipeline(pipeline).await else {
-            panic!("expected an error for reading job outputs in a condition");
+            panic!("expected an error for a job output reference outside of needs");
         };
         let error = e.to_string();
         assert!(
-            error.contains("is not available at the start of a run"),
+            error.contains("job 'build' is not defined in the needs of job 'publish'"),
             "{error}"
         );
     }

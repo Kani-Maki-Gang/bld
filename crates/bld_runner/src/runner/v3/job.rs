@@ -2080,7 +2080,7 @@ steps:
             runner.platform.is_none(),
             "expected a skipped job to never build a platform"
         );
-        assert!(runner.is_skipped());
+        assert!(runner.is_skipped().is_some());
         assert!(
             rx.try_recv().is_err(),
             "expected no platform to be registered with the run context"
