@@ -17,13 +17,10 @@ use tracing::{debug, error};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+use super::{cd_command, sh_quote};
 use crate::logger::Logger;
 
 type RecursiveFuture = Pin<Box<dyn Future<Output = Result<()>>>>;
-
-fn sh_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
 
 fn outputs_dir(id: &str) -> PathBuf {
     path!["/tmp", format!("bld_outputs_{id}")]
@@ -56,7 +53,7 @@ fn command_with_env(
 
     let mut command = format!("export {} && ", exports.join(" "));
     if let Some(wd) = working_dir {
-        command.push_str(&format!("cd {wd} && "));
+        command.push_str(&cd_command(wd));
     }
     match shell {
         Some(shell) => command.push_str(&format!("{shell} -c {}", sh_quote(input))),
@@ -509,13 +506,13 @@ mod tests {
             None,
             "/tmp/bld_outputs/id",
             None,
-            &Some("/opt/app".to_string()),
-            "make",
+            &Some("/opt/my dir; echo injected".to_string()),
+            "make\nmake test",
         );
 
         assert_eq!(
             command,
-            "export BLD_OUTPUTS='/tmp/bld_outputs/id' && cd /opt/app && make"
+            "export BLD_OUTPUTS='/tmp/bld_outputs/id' && cd '/opt/my dir; echo injected' || exit\nmake\nmake test"
         );
     }
 

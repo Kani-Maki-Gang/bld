@@ -30,6 +30,14 @@ use tracing::{debug, error};
 
 use crate::logger::Logger;
 
+fn sh_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn cd_command(working_dir: &str) -> String {
+    format!("cd {} || exit\n", sh_quote(working_dir))
+}
+
 pub enum PlatformArtifactsAction {
     Push,
     Get,
